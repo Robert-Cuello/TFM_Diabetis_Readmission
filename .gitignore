@@ -19,6 +19,9 @@ env/
 .DS_Store
 Thumbs.db
 
+# LibreOffice
+.~lock.*
+
 # Data
 data/raw/*
 data/processed/*
