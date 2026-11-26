@@ -14,7 +14,7 @@ Els predictors s’han de limitar a la informació disponible en el moment de l�
 
 Es conserven **tots els ingressos elegibles**. S’exclouen els episodis que acaben en defunció o en alta a cures pal·liatives (*hospice*). El DOCX justifica aquesta exclusió perquè incloure aquests episodis en la categoria sense readmissió registrada pot esbiaixar la comparació. El document també vincula el criteri amb la comparabilitat amb l’article de referència i amb l’interès per la qualitat assistencial i el maneig de la diabetis.
 
-Es conserva `patient_nbr` com a identificador del pacient. Els ingressos d’un mateix pacient poden estar correlacionats i han de quedar junts en totes les particions de validació. `patient_nbr` i `encounter_id` queden exclosos dels predictors. Interpretar `encounter_id` com a ordre cronològic és una suposició no verificada. Qualsevol ús d’aquest identificador per construir variables històriques requerirà justificar aquesta suposició i explicitar-ne la limitació.
+Es conserva `patient_nbr` com a identificador del pacient. Els ingressos d’un mateix pacient poden estar correlacionats i han de quedar junts en totes les particions de validació. `patient_nbr` i `encounter_id` queden exclosos dels predictors. Per al GEE, s’assumeix que `encounter_id` segueix l’ordre cronològic dins de cada pacient. Aquesta assumpció queda sense verificar i s’utilitza per obtenir la posició de cada ingrés dins del pacient. El conjunt de dades no proporciona els intervals temporals entre ingressos.
 
 ### Contradiccions amb el DOCX original
 
@@ -33,7 +33,7 @@ Qualsevol transformació de preprocés que aprengui dels registres s’ha d’aj
 
 - **Edat.** Cada interval es representa pel seu punt mitjà per facilitar la interpretació en models lineals. El valor continua representant una franja d’edat.
 - **Medicació.** En els fàrmacs orals, `Up` i `Down` s’agrupen en `Change` per la seva baixa freqüència. Es mantenen `No` i `Steady`. Per a la insulina es conserven els quatre estats perquè els augments i les reduccions de dosi tenen més representació.
-- **Variables descartades.** `weight` té prop d’un 96% de valors absents. El DOCX justifica l’exclusió de `payer_code` per l’elevada proporció de valors absents i la rellevància clínica limitada que li atribueix. `examide` i `citoglipton` tenen un únic valor, `No`, i no aporten variància. El DOCX anomena aquesta última variable `citagliptin`, mentre que el notebook utilitza `citoglipton`.
+- **Variables excloses del conjunt inicial.** `weight` té prop d’un 96% de valors absents. El DOCX justifica l’exclusió de `payer_code` per l’elevada proporció de valors absents i la rellevància clínica limitada que li atribueix. `examide` i `citoglipton` tenen un únic valor, `No`, i no aporten variància. El DOCX anomena aquesta última variable `citagliptin`, mentre que el notebook utilitza `citoglipton`. Les quatre variables es conserven al CSV base i a l’EDA.
 
 ## 5. Variables derivades i multicol·linealitat
 
@@ -50,10 +50,32 @@ El DOCX plantejava aplicar `StandardScaler` a `medication_complexity` perquè é
 
 ## 6. Models previstos i avaluació
 
-El GEE multinomial és un model estadístic de referència previst. Es preveu comparar els models estadístics amb diversos algorismes d’aprenentatge automàtic. La implementació formal del CWGEE multinomial i els detalls de la seva ponderació queden pendents de verificació. Passar pesos a `NominalGEE` és insuficient per establir que l’ajust correspon a un CWGEE multinomial.
+El TFM compara un GEE multinomial nominal amb algorismes d’aprenentatge automàtic per predir el risc de readmissió en el moment de l’alta. La classe 1, readmissió en menys de 30 dies, és el resultat clínic principal dins del target de tres classes.
 
-Es compararan models ponderats i no ponderats. La ponderació de cada ingrés amb `sample_weight = 1/n_i`, on `n_i` és el nombre d’ingressos del pacient `i`, és una estratègia prevista per estudiar. L’adopció d’aquesta ponderació queda oberta.
+El model de referència s’ajusta amb `multgee::nomLORgee()` a R. Aquesta implementació substitueix l’opció inicial amb `statsmodels` després de verificar en dades sintètiques l’equivalència de l’estructura d’independència amb el logit multinomial no penalitzat i la viabilitat computacional de les dues estructures provades. La implementació de CWGEE i l’estudi inferencial de la mida informativa del clúster queden com a limitacions i línies futures de recerca.
 
-S’avaluarà el rendiment per ingrés i també amb ponderació per pacient. La ponderació de les mètriques d’avaluació, la ponderació de mostres durant l’ajust i l’especificació d’un GEE o CWGEE són decisions metodològiques diferents.
+L’avaluació principal dona el mateix pes a cada ingrés. L’avaluació complementària aplica el pes retrospectiu `1/n_i` a les mateixes observacions per donar el mateix pes total a cada pacient. L’ajust del GEE dona el mateix pes a cada ingrés.
 
 En la nova cohort, els tests bivariants convencionals que assumeixen independència de les observacions requereixen adaptar la inferència a l’agrupació per pacient abans d’aplicar-los. Els ingressos repetits d’un mateix pacient poden estar correlacionats.
+
+## 7. Preparació i validació per al modelatge
+
+**Comprovacions prèvies.** El mapatge ICD-9 compara la categoria numèrica de tres dígits per tractar els decimals dels límits. Els recomptes orals consideren actius els estats `Steady` i `Change`, amb els absents exclosos. Les proves amb el CSV vigent han confirmat que les dues correccions preserven tots els diagnòstics, agregats, identificadors i etiquetes. A l’EDA, es preserva el literal `None` per mesurar l’associació entre el resultat original i l’indicador de disponibilitat.
+
+**Cohorts i particions.** La cohort completa és la principal. El manifest mestre assigna els pacients amb set folds de `StratifiedGroupKFold`, amb barreja i llavor 42. El fold 0 és validació, l’1 és test i els altres cinc són entrenament. Un segon manifest assigna cinc folds interns només als pacients de train. Cada fold intern ajustarà un preprocessador nou a partir de les dades sense transformacions apreses. La cohort històrica és una referència secundària i hereta el manifest principal. Es reprodueix seleccionant l’ingrés elegible amb el menor `encounter_id` per pacient, amb la cronologia sense verificar. El test queda reservat per a l’avaluació final.
+
+**Predictors comuns.** El model de referència parteix dels 25 predictors documentats a `03_Modeling_Preparation.ipynb`. Es conserven per separat les tres posicions de diagnòstic, els resultats originals del laboratori i les quatre categories nominals d’`insulin`. L’edat es conserva com a punt mitjà numèric d’interval. El conjunt inicial exclou els fàrmacs orals individuals, les representacions derivades de laboratori i els agregats de visites, procediments i complexitat de medicació quan ja s’inclouen els seus components. `diabetesMed` expressa una regla lògica respecte a la insulina i el recompte oral en el CSV revisat. La seva inclusió es manté perquè la matriu inicial té rang complet.
+
+**Preprocessament.** El llindar inicial d’especialitat mèdica és de 500 ingressos i el dels tres camps administratius és de 15 pacients diferents. Es recalculen exclusivament a cada ajust i els nivells amb suport inferior s’agrupen a `Other`. El llindar administratiu és una decisió pragmàtica de suport i estabilitat. La comprovació de separació queda pendent de l’ajust. Les taules d’entrenament registren ingressos, pacients, classe del target i la correspondència amb el codi administratiu original. La medicació individual s’audita a train sense cap llindar de selecció.
+
+El pipeline estadístic usa medianes d’entrenament per imputar les numèriques quan cal, escalat de les numèriques seleccionades i moda d’entrenament per a les binàries amb valors absents. Aplica codificació *one-hot* amb el nivell modal d’entrenament com a referència i descarta columnes transformades constants al train. El pipeline d’arbres conserva totes les categories codificades i les numèriques sense escalat. Les categories desconegudes van a `Other` si té suport a l’ajust. En cas contrari, el pipeline estadístic fa servir la referència, i el d’arbres genera un bloc de zeros. Aquesta primera alternativa dona al valor desconegut la mateixa contribució que al nivell de referència. Es registren les categories rares conegudes, les desconegudes i els absents. `Missing` manté el seu nivell quan té suport a l’ajust, i l’absència de suport aplica el mateix recurs per a cada pipeline. La categoria de laboratori `None` es preserva com a valor literal.
+
+**Pesos i diagnòstics.** La mida del clúster i el pes invers es calculen per cohort i partició i formen part de les metadades retrospectives. La diferència entre prevalença per ingrés i per pacient es manté com a observació descriptiva. S’exporten matrius estadístiques sense intercept ni expansió multinomial, amb diagnòstics de rang amb i sense una constant de comprovació.
+
+## 8. Primer model GEE multinomial
+
+El notebook `04_GEE_Baseline.ipynb` reutilitza la partició mestra i les 94 columnes congelades del notebook 03. La fórmula d’R hi afegeix un intercept i `nomLORgee()` ajusta els dos contrasts, 0 vs. 2 i 1 vs. 2, amb errors estàndard robustos per pacient. S’ajusta primer l’estructura `independence`, amb independència de treball entre ingressos. L’estructura `time.exch` utilitza una estructura comuna d’odds ratios locals per parell de posicions i s’inicialitza amb els coeficients d’independència.
+
+Les probabilitats de validació es reconstrueixen en R a partir dels coeficients amb un softmax estable i es guarden amb els identificadors. S’alineen amb el target original en Python. La regla inicial és `argmax`. El comparador ingenu utilitza les prevalences de train. El Brier multiclasse és la mitjana de la suma dels tres errors quadràtics per ingrés. El test queda reservat per a l’avaluació final.
+
+Per reproduir l’ajust cal tenir R disponible com a `Rscript` i instal·lar multgee des de CRAN amb `install.packages("multgee")`. Les versions efectives d’R i les seves dependències queden al manifest del resultat. Els models, les prediccions i les mètriques regenerables es desen sota `data/processed/modeling/gee_baseline/`.
