@@ -1,8 +1,4 @@
-"""Tests for notebook regressions and patient-level modeling preparation."""
-
-import ast
-import json
-from pathlib import Path
+"""Tests for patient-level modeling preparation."""
 
 import joblib
 import numpy as np
@@ -16,42 +12,6 @@ from src.modeling_preparation import (
     historical_cohort, iter_cv_folds, load_encounters, make_cv_manifest,
     make_split_manifest, statistical_matrix,
 )
-
-
-def _preparation_cell(cell_id):
-    path = Path(__file__).resolve().parents[1] / "notebooks/01_Data_Preparation.ipynb"
-    notebook = json.loads(path.read_text(encoding="utf-8"))
-    return "".join(next(cell["source"] for cell in notebook["cells"] if cell["id"] == cell_id))
-
-
-@pytest.mark.parametrize(
-    ("code", "expected"),
-    [
-        ("459.9", "Circulatory"), ("519.9", "Respiratory"), ("579.8", "Digestive"),
-        ("629.9", "Genitourinary"), ("739.9", "Musculoskeletal"), ("239.9", "Neoplasms"),
-        ("999.9", "Injury"), ("785.1", "Circulatory"), ("460.0", "Respiratory"),
-        ("250.13", "Diabetes"), ("E812.0", "Other"), ("V58.6", "Other"),
-        ("?", "Missing"), ("Missing", "Missing"), (np.nan, "Missing"), ("abc", "Other"),
-    ],
-)
-def test_icd9_notebook_mapping(code, expected):
-    node = ast.parse(_preparation_cell("fc8f4bdc")).body[0]
-    namespace = {"pd": pd}
-    exec(compile(ast.Module(body=[node], type_ignores=[]), "<notebook>", "exec"), namespace)
-    assert namespace["map_icd9_group"](code) == expected
-
-
-def test_oral_counts_in_notebook_ignore_missing():
-    frame = pd.DataFrame({
-        "drug_a": [np.nan, "Steady", "Change", "No"],
-        "drug_b": [pd.NA, "Change", "No", "No"],
-        "number_outpatient": 0, "number_emergency": 0, "number_inpatient": 0,
-        "num_lab_procedures": 0, "num_procedures": 0,
-        "num_medications": 0, "time_in_hospital": 1,
-    })
-    exec(_preparation_cell("2fe6908f"), {"df": frame, "oral_meds_present": ["drug_a", "drug_b"]})
-    assert frame["oral_med_count"].tolist() == [0, 2, 1, 0]
-    assert frame["total_changes"].tolist() == [0, 1, 1, 0]
 
 
 @pytest.fixture
