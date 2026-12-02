@@ -92,14 +92,13 @@ def test_patient_group_manifests_are_stable_and_inherited(encounters):
         make_cv_manifest(full)
 
 
-def test_cluster_weights_and_order(encounters):
+def test_cluster_metadata_size_and_order(encounters):
     full = assign_splits(encounters, make_split_manifest(encounters))
     meta = cluster_metadata(full)
     assert meta.index.tolist() == full[ENCOUNTER].tolist()
     assert meta[TARGET].tolist() == full[TARGET].tolist()
     assert meta["cluster_size"].eq(3).all()
-    np.testing.assert_allclose(meta.groupby(PATIENT)["cluster_weight"].sum(), 1)
-    assert cluster_metadata(historical_cohort(full))["cluster_weight"].eq(1).all()
+    assert cluster_metadata(historical_cohort(full))["cluster_size"].eq(1).all()
 
 
 def test_read_preserves_literal_none(tmp_path):
@@ -132,7 +131,7 @@ def test_preprocessor_fit_is_independent_of_validation(encounters):
     assert report.loc[(ADMINISTRATIVE[0], "unseen"), "mapped_to"] == "Other"
     assert report.loc[(ADMINISTRATIVE[0], "missing"), "mapped_to"] == "Missing"
     assert report.loc[("insulin", "unseen"), "mapped_to"] == grouped.references_["insulin"]
-    assert all(column not in X for column in (PATIENT, ENCOUNTER, TARGET, "cluster_weight"))
+    assert all(column not in X for column in (PATIENT, ENCOUNTER, TARGET))
     assert X.index.tolist() == validation[ENCOUNTER].tolist()
     assert joblib.hash(stats) == initial
     np.testing.assert_array_equal(stats.named_steps["columns"].named_transformers_["numeric"]

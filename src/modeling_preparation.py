@@ -134,18 +134,12 @@ def iter_cv_folds(train, manifest):
 
 
 def cluster_metadata(cohort):
-    """Return encounter-aligned outcome, identifiers, split, and retrospective weights."""
+    """Return encounter-aligned outcome, identifiers, split, and cluster size."""
     meta = cohort[[ENCOUNTER, PATIENT, TARGET, "split"]].copy().set_index(ENCOUNTER)
     groups = meta.groupby(["split", PATIENT], sort=False)
     if meta.groupby(PATIENT)["split"].nunique().max() != 1 or not meta.index.is_unique:
         raise ValueError("Metadata has overlapping patients or duplicate encounters")
     meta["cluster_size"] = groups[TARGET].transform("size")
-    meta["cluster_weight"] = 1 / meta["cluster_size"]
-    weights = meta["cluster_weight"]
-    if not np.isfinite(weights).all() or not weights.gt(0).all():
-        raise ValueError("Cluster weights must be positive and finite")
-    np.testing.assert_allclose(weights.groupby(meta[PATIENT]).sum(), 1, rtol=0, atol=1e-12)
-    np.testing.assert_allclose(weights.sum(), meta[PATIENT].nunique(), rtol=0, atol=1e-9)
     return meta
 
 

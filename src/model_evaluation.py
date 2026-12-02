@@ -12,8 +12,8 @@ from sklearn.metrics import (
 )
 
 
-def evaluate_multiclass(y_true, probabilities, sample_weight=None):
-    """Summarize classes 0, 1, 2 using argmax and one-vs-rest probabilities."""
+def evaluate_multiclass(y_true, probabilities):
+    """Summarize per-encounter performance using argmax and one-vs-rest probabilities."""
     y_true = np.asarray(y_true)
     probabilities = np.asarray(probabilities, dtype=float)
     labels = [0, 1, 2]
@@ -29,7 +29,7 @@ def evaluate_multiclass(y_true, probabilities, sample_weight=None):
 
     predictions = probabilities.argmax(axis=1)
     precision, recall, f1, support = precision_recall_fscore_support(
-        y_true, predictions, labels=labels, sample_weight=sample_weight, zero_division=0,
+        y_true, predictions, labels=labels, zero_division=0,
     )
     per_class = pd.DataFrame(
         {"precision": precision, "recall": recall, "f1": f1, "support": support},
@@ -37,22 +37,22 @@ def evaluate_multiclass(y_true, probabilities, sample_weight=None):
     )
     observed = y_true[:, None] == np.array(labels)
     per_class["roc_auc"] = [
-        roc_auc_score(observed[:, k], probabilities[:, k], sample_weight=sample_weight)
+        roc_auc_score(observed[:, k], probabilities[:, k])
         for k in labels
     ]
     per_class["average_precision"] = [
-        average_precision_score(observed[:, k], probabilities[:, k], sample_weight=sample_weight)
+        average_precision_score(observed[:, k], probabilities[:, k])
         for k in labels
     ]
     squared_error = (observed - probabilities) ** 2
     summary = {
-        "accuracy": accuracy_score(y_true, predictions, sample_weight=sample_weight),
-        "balanced_accuracy": balanced_accuracy_score(y_true, predictions, sample_weight=sample_weight),
+        "accuracy": accuracy_score(y_true, predictions),
+        "balanced_accuracy": balanced_accuracy_score(y_true, predictions),
         "macro_f1": f1.mean(),
         "roc_auc_macro": per_class["roc_auc"].mean(),
         "average_precision_macro": per_class["average_precision"].mean(),
-        "log_loss": log_loss(y_true, probabilities, labels=labels, sample_weight=sample_weight),
-        "brier_multiclass": np.average(squared_error.sum(axis=1), weights=sample_weight),
-        "brier_class_1": np.average(squared_error[:, 1], weights=sample_weight),
+        "log_loss": log_loss(y_true, probabilities, labels=labels),
+        "brier_multiclass": squared_error.sum(axis=1).mean(),
+        "brier_class_1": squared_error[:, 1].mean(),
     }
     return summary, per_class

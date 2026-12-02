@@ -52,9 +52,11 @@ El DOCX plantejava aplicar `StandardScaler` a `medication_complexity` perquè é
 
 El TFM compara un GEE multinomial nominal amb algorismes d’aprenentatge automàtic per predir el risc de readmissió en el moment de l’alta. La classe 1, readmissió en menys de 30 dies, és el resultat clínic principal dins del target de tres classes.
 
-El model de referència s’ajusta amb `multgee::nomLORgee()` a R. Aquesta implementació substitueix l’opció inicial amb `statsmodels` després de verificar en dades sintètiques l’equivalència de l’estructura d’independència amb el logit multinomial no penalitzat i la viabilitat computacional de les dues estructures provades. La implementació de CWGEE i l’estudi inferencial de la mida informativa del clúster queden com a limitacions i línies futures de recerca.
+El model de referència s’ajusta amb `multgee::nomLORgee()` a R. Aquesta implementació substitueix l’opció inicial amb `statsmodels` després de verificar en dades sintètiques l’equivalència de l’estructura d’independència amb el logit multinomial no penalitzat i la viabilitat computacional de les dues estructures provades.
 
-L’avaluació principal dona el mateix pes a cada ingrés. L’avaluació complementària aplica el pes retrospectiu `1/n_i` a les mateixes observacions per donar el mateix pes total a cada pacient. L’ajust del GEE dona el mateix pes a cada ingrés.
+Es va considerar el CWGEE per abordar una possible mida informativa dels clústers (*informative cluster size*, ICS). A l’EDA, la distribució del target varia segons el nombre d’ingressos elegibles per pacient. Aquest patró descriptiu suggereix una possible relació entre la mida del clúster i el target. La presència d’ICS queda sense verificar. La verificació formal d’ICS i la implementació del CWGEE queden fora de l’abast del TFM. La possible presència d’ICS es documenta com a limitació metodològica i línia futura de recerca.
+
+L’anàlisi predictiva i l’avaluació dels models es fan a nivell d’ingrés hospitalari. L’ajust del GEE té en compte l’agrupació dels ingressos per pacient.
 
 En la nova cohort, els tests bivariants convencionals que assumeixen independència de les observacions requereixen adaptar la inferència a l’agrupació per pacient abans d’aplicar-los. Els ingressos repetits d’un mateix pacient poden estar correlacionats.
 
@@ -70,7 +72,7 @@ En la nova cohort, els tests bivariants convencionals que assumeixen independèn
 
 El pipeline estadístic usa medianes d’entrenament per imputar les numèriques quan cal, escalat de les numèriques seleccionades i moda d’entrenament per a les binàries amb valors absents. Aplica codificació *one-hot* amb el nivell modal d’entrenament com a referència i descarta columnes transformades constants al train. El pipeline d’arbres conserva totes les categories codificades i les numèriques sense escalat. Les categories desconegudes van a `Other` si té suport a l’ajust. En cas contrari, el pipeline estadístic fa servir la referència, i el d’arbres genera un bloc de zeros. Aquesta primera alternativa dona al valor desconegut la mateixa contribució que al nivell de referència. Es registren les categories rares conegudes, les desconegudes i els absents. `Missing` manté el seu nivell quan té suport a l’ajust, i l’absència de suport aplica el mateix recurs per a cada pipeline. La categoria de laboratori `None` es preserva com a valor literal.
 
-**Pesos i diagnòstics.** La mida del clúster i el pes invers es calculen per cohort i partició i formen part de les metadades retrospectives. La diferència entre prevalença per ingrés i per pacient es manté com a observació descriptiva. S’exporten matrius estadístiques sense intercept ni expansió multinomial, amb diagnòstics de rang amb i sense una constant de comprovació.
+**Metadades i diagnòstics.** Les metadades contenen els identificadors d’ingrés i de pacient, el target, la partició i la mida del clúster observada dins de cada cohort i partició. La mida del clúster es conserva com a informació descriptiva i queda exclosa dels predictors. S’exporten matrius estadístiques sense intercept ni expansió multinomial, amb diagnòstics de rang amb i sense una constant de comprovació.
 
 ## 8. Primer model GEE multinomial
 

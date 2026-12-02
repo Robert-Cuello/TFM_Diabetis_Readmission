@@ -14,10 +14,12 @@ the Diabetes 130-US Hospitals dataset.
 - patient_nbr and encounter_id are identifiers, not predictors.
 - Do not assume encounter_id is a verified chronological timestamp.
 - Fit learned preprocessing transformations only on training data.
-- GEE and CWGEE are planned statistical reference models.
+- Use multinomial GEE as the statistical reference.
 - Compare statistical models with multiple ML algorithms.
-- Evaluate both encounter-level and patient-weighted performance.
-- Do not treat sample weighting as equivalent to GEE/CWGEE.
+- Evaluate predictive performance at the encounter level.
+- Keep the descriptive analysis of cluster size and readmission. Formal
+  assessment of informative cluster size (ICS) and implementation of CWGEE are
+  outside the thesis scope and remain future research.
 
 ## Coding instructions
 - Prioritize scientific correctness and reproducibility.
