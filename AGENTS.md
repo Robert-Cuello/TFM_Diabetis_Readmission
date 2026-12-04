@@ -43,7 +43,7 @@ Incorpora progressivament un script executable per a cada fase principal. En con
 
 La transparència metodològica i la llegibilitat dels notebooks tenen prioritat sobre evitar duplicacions. Es pot mantenir codi equivalent al notebook i a l’script quan això permet seguir millor l’anàlisi. Quan hi hagi dues implementacions, conserva i verifica l’equivalència dels resultats. Comparteix funcions quan resolguin operacions complexes o repetitives, o quan ajudin a garantir la consistència metodològica entre models.
 
-Agrupa les funcions compartides per finalitat. Els noms `utils_data.py`, `utils_eda.py`, `utils_modeling.py` i `model_evaluation.py` són orientatius. Crea fitxers i subdivisions només quan estiguin justificats.
+Agrupa les funcions compartides per finalitat, com ara `preprocessing.py` per al preprocessament i `utils_evaluations.py` per a l’avaluació. Crea fitxers i subdivisions només quan estiguin justificats.
 
 ### `tests/`
 

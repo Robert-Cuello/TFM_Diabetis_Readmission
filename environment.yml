@@ -10,8 +10,6 @@ dependencies:
   - numpy
   - scipy
   - scikit-learn
-  - statsmodels
-  - joblib
   - matplotlib
   - seaborn
   - jupyterlab

@@ -1,4 +1,4 @@
-"""Reusable preprocessing for the statistical and tree designs in notebook 03.2.
+"""Reusable preprocessing for the statistical and tree designs in 03_Preprocessing.ipynb.
 
 Each modeling experiment supplies its predictor columns. Fit the transformations
 on its training rows and reuse them on the corresponding validation or new rows.
