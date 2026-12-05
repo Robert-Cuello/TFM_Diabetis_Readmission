@@ -87,7 +87,9 @@ def test_export_preserves_rows_columns_and_literal_lab_category(tmp_path):
         "readmitted": [">30", "NO", "<30"],
         "A1Cresult": ["None", "Norm", ">8"],
         "max_glu_serum": "None",
-        "admission_type_id": 1, "discharge_disposition_id": 1, "admission_source_id": 1,
+        "admission_type_id": [1, 5, 3],
+        "discharge_disposition_id": [1, 18, 3],
+        "admission_source_id": [1, 9, 7],
         "race": "Caucasian", "medical_specialty": "InternalMedicine",
         "diag_1": "250.13", "diag_2": "786", "diag_3": "459.9",
         "age": "[60-70)",
@@ -102,13 +104,24 @@ def test_export_preserves_rows_columns_and_literal_lab_category(tmp_path):
     main(tmp_path)
 
     output_path = tmp_path / "data/processed/df_processed_all_encounters.csv"
-    exported = pd.read_csv(output_path, keep_default_na=False)
+    admin_cols = ["admission_type_id", "discharge_disposition_id", "admission_source_id"]
+    exported = pd.read_csv(
+        output_path,
+        keep_default_na=False,
+        na_values=[""],
+        dtype={column: str for column in [*admin_cols, "payer_code"]},
+    )
     assert exported.columns.tolist() == raw.columns.tolist() + [
         "oral_med_count", "total_changes", "total_visits", "total_procedures",
         "medication_complexity", "a1c_measured", "glu_measured", "a1c_level",
         "glu_level", "a1c_high", "glu_high",
     ]
-    expected = raw[["encounter_id", "patient_nbr", "readmitted", "A1Cresult"]].assign(
+    expected = raw[[
+        "encounter_id", "patient_nbr", "readmitted", "A1Cresult", "max_glu_serum",
+    ]].assign(
         readmitted=[2, 0, 1]
     )
     pd.testing.assert_frame_equal(exported[expected.columns], expected)
+    assert exported.loc[1, admin_cols].isna().all()
+    assert exported.loc[0, admin_cols].tolist() == ["1.0", "1.0", "1.0"]
+    assert exported.loc[2, admin_cols].tolist() == ["3.0", "3.0", "7.0"]

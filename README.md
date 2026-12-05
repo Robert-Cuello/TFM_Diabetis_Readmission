@@ -23,14 +23,34 @@ Source: UCI Machine Learning Repository.
 
 ## Environment Setup
 
-Create and activate the Python environment from the repository root.
+Create and activate the Conda environment from the repository root.
 
 ```bash
 conda env create -f environment.yml
 conda activate tfm_readmission
 ```
 
-For GEE fitting, install R with `Rscript` on your path and install `multgee` in R with `install.packages("multgee")`.
+GEE fitting requires a second installation step after activation. Conda provides
+R and the build tools. Install the R dependencies and the version of `multgee`
+declared in `environment.yml` from CRAN into the environment's R library.
+
+```bash
+Rscript --vanilla -e '
+  version <- Sys.getenv("MULTGEE_VERSION")
+  stopifnot(nzchar(version))
+  filename <- paste0("multgee_", version, ".tar.gz")
+  mirror <- "https://cloud.r-project.org"
+  install.packages(c("gnm", "VGAM", "Rcpp", "RcppArmadillo"), repos = mirror, lib = .Library)
+  cran <- paste0(mirror, "/src/contrib/")
+  tarball <- tempfile(fileext = ".tar.gz")
+  status <- try(download.file(paste0(cran, filename), tarball, quiet = TRUE), silent = TRUE)
+  if (!isTRUE(status == 0)) {
+    download.file(paste0(cran, "Archive/multgee/", filename), tarball)
+  }
+  install.packages(tarball, repos = NULL, type = "source", lib = .Library)
+  stopifnot(as.character(packageVersion("multgee", lib.loc = .Library)) == version)
+'
+```
 
 Place the original dataset files in `data/raw/`. Run notebook 01 or `python -m src.data_preparation` from the repository root to prepare the cohort. Run notebook 02 or `python -m src.exploratory_data_analysis` for the descriptive analysis. Run notebook 03 before notebook 04 when preparing the inputs for the first time. Use `notebooks/` as the working directory for notebook execution.
 
@@ -38,10 +58,10 @@ Run the tests from the repository root with `python -m pytest`.
 
 ## Methodology
 
-The analysis retains all eligible encounters and uses patient-grouped splits and
-cross-validation. The multinomial GEE reference models use `independence` and
-`time.exch` working association structures. Predictive performance is evaluated
-per hospital encounter.
+The analysis retains all eligible encounters. The patient-grouped splits and
+internal cross-validation folds are defined. The multinomial GEE reference models
+use `independence` and `time.exch` working association structures. Predictive
+performance is evaluated per hospital encounter.
 
 The descriptive analysis suggests that readmission rates vary with the number
 of eligible encounters per patient. This motivated consideration of CWGEE for
@@ -54,4 +74,4 @@ research in [Methodological decisions](docs/methodological_decisions.md).
 
 The GEE models, coefficient tables, validation predictions, metrics and figures are stored in `data/processed/modeling/gee_baseline/`. Notebook 04 uses the saved fit summary, coefficients and predictions by default. Set `REFIT_GEE = True` only when intentionally fitting the models again.
 
-[Methodological decisions](docs/methodological_decisions.md) describes how to reconstruct derived datasets from the full cohort and patient manifest. `Decisions metodològiques.docx` records earlier proposals for historical reference.
+[Methodological decisions](docs/methodological_decisions.md) is the consolidated methodology reference and explains how to reconstruct derived datasets from the full cohort and patient manifest.

@@ -260,7 +260,7 @@ def prepare_age_and_data_types(df):
     id_cols = ["admission_type_id", "discharge_disposition_id", "admission_source_id"]
     for col in id_cols:
         if col in df.columns:
-            df[col] = df[col].astype(str)
+            df[col] = df[col].astype("string")
 
     return df
 

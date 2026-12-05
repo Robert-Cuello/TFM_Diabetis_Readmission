@@ -1,89 +1,119 @@
-# Decisions metodològiques
-
-El fitxer `Decisions metodològiques.docx` es conserva com a document històric. Les seves propostes corresponen a diferents etapes del TFM.
+# Decisions metodològiques del TFM
 
 ## 1. Objectiu i variable resposta
 
-L’objectiu del TFM és estimar, en el moment de l’alta hospitalària, la probabilitat de readmissió en menys de 30 dies en el conjunt de dades *Diabetes 130-US Hospitals*. Provisionalment, es mantenen les tres classes de `readmitted`.
+L’objectiu és estimar el risc de readmissió hospitalària al moment de l’alta amb el conjunt de dades *Diabetes 130-US Hospitals*. Per a cada alta elegible es prediuen tres probabilitats a partir de la informació disponible en aquell moment. La variable resposta `readmitted` és multiclasse nominal.
 
-- `NO` — cap readmissió registrada.
-- `<30` — readmissió en menys de 30 dies. La probabilitat d’aquesta classe és la que es vol estimar.
-- `>30` — readmissió després de 30 dies.
+| Codi | Etiqueta | Interpretació |
+| --- | --- | --- |
+| 0 | `NO` | Absència de readmissió registrada al conjunt de dades. |
+| 1 | `<30` | Readmissió en menys de 30 dies. La probabilitat d’aquesta classe és la de més interès clínic. |
+| 2 | `>30` | Readmissió després de 30 dies, segons la categoria registrada. |
 
-Els predictors s’han de limitar a la informació disponible en el moment de l’alta.
+## 2. Cohort i unitat d’anàlisi
 
-## 2. Cohort, identificadors i particions
+Es conserven **99.343 ingressos elegibles de 69.990 pacients**. S’exclouen 2.423 episodis que acaben en defunció o en alta a cures pal·liatives (*hospice*), identificats pels codis 11, 13, 14, 19, 20 i 21 de `discharge_disposition_id`. La defunció impedeix una readmissió posterior i l’alta a *hospice* respon a objectius assistencials diferents. Barrejar aquests episodis amb les altres altes sense readmissió registrada distorsionaria la interpretació del risc en la població d’interès. Aquest criteri coincideix amb una de les exclusions de l’estudi de referència. [Preparació de dades](../notebooks/01_Data_Preparation.ipynb) · [Strack et al. (2014)](https://doi.org/10.1155/2014/781670)
 
-Es conserven **tots els ingressos elegibles**. S’exclouen els episodis que acaben en defunció o en alta a cures pal·liatives (*hospice*). El DOCX justifica aquesta exclusió perquè incloure aquests episodis en la categoria sense readmissió registrada pot esbiaixar la comparació. El document també vincula el criteri amb la comparabilitat amb l’article de referència i amb l’interès per la qualitat assistencial i el maneig de la diabetis.
+Cada ingrés elegible genera **una nova ocasió de predicció**. L’estat clínic, el tractament i la informació disponible a l’alta poden variar entre episodis d’un mateix pacient. Conservar només el primer ingrés elegible segons l’identificador exclouria 29.353 episodis, el 29,5% de la cohort, i canviaria la població sobre la qual s’estima el risc. Aquesta cohort d’un ingrés per pacient es manté com a referència descriptiva a l’EDA i es construeix prenent l’ingrés elegible amb el menor `encounter_id` de cada pacient.
 
-Es conserva `patient_nbr` com a identificador del pacient. Els ingressos d’un mateix pacient poden estar correlacionats i han de quedar junts en totes les particions de validació. `patient_nbr` i `encounter_id` queden exclosos dels predictors. Per al GEE, s’assumeix que `encounter_id` segueix l’ordre cronològic dins de cada pacient. Aquesta assumpció queda sense verificar i s’utilitza per obtenir la posició de cada ingrés dins del pacient. El conjunt de dades no proporciona els intervals temporals entre ingressos.
+`patient_nbr` agrupa els ingressos del mateix pacient i `encounter_id` identifica cada episodi. Tots dos es conserven com a metadades i queden fora dels predictors. Els episodis d’un pacient poden estar correlacionats perquè comparteixen característiques i antecedents. Aquesta dependència motiva l’agrupació per pacient tant en la partició de les dades com en l’ajust de les equacions d’estimació generalitzades (GEE). L’ordre d’`encounter_id` dona una posició aproximada dins del pacient. La cronologia i els intervals reals entre ingressos són desconeguts, de manera que aquest ordre es fa servir per definir posicions i no per construir predictors longitudinals.
 
-### Contradiccions amb el DOCX original
+## 3. Preparació, exploració i predictors
 
-- El DOCX indicava que es conservava només el primer ingrés de cada pacient. La decisió vigent és conservar tots els ingressos elegibles. El criteri anterior es justificava per la comparabilitat amb la literatura i per evitar que seleccionar l’últim ingrés afavorís pacients amb més seguiment o comorbiditats. El DOCX també advertia que es podia perdre informació més actualitzada dels ingressos posteriors.
-- El DOCX indicava que s’eliminava `patient_nbr` perquè era un identificador. La decisió vigent és conservar-lo per agrupar els ingressos i excloure’l dels predictors.
+### 3.1 Representació de la informació clínica
 
-Qualsevol transformació de preprocés que aprengui dels registres s’ha d’ajustar exclusivament amb les dades d’entrenament.
+- **Edat.** Cada franja de deu anys es representa pel seu punt mitjà. Això permet incorporar l’edat com a variable numèrica i interpretar-ne el coeficient en models lineals, amb la precisió limitada de la franja original.
+- **Diagnòstics.** Es conserven per separat `diag_1`, `diag_2` i `diag_3` perquè cada posició pot aportar informació diferent. S’aplica a totes tres un mapatge fix de famílies diagnòstiques basat en Strack et al. Els codis numèrics es comparen per la categoria de tres dígits. `Missing` representa un diagnòstic absent i `Other` inclou codis fora de les famílies definides, entre els quals hi ha els codis E i V. L’agrupació redueix la cardinalitat i es determina pel codi ICD-9, independentment de la freqüència a la mostra.
+- **Especialitat i raça.** La preparació inicial identifica els absents amb `Missing`. En particular, l’absència d’especialitat pot aportar informació sobre la via d’ingrés o el procés de registre. L’agrupació d’especialitats segons el seu suport es fa més endavant, amb les dades d’entrenament.
+- **Medicació.** En els fàrmacs orals, les categories poc freqüents `Up` i `Down` s’unifiquen en `Change` i es mantenen `No` i `Steady`. Es resumeix el tractament oral amb `oral_med_count`, el nombre de columnes de medicació oral registrades com a `Steady` o `Change`, i `total_changes`, el nombre de columnes de medicació oral registrades com a `Change`. Els absents queden fora dels recomptes. La insulina es representa a part i conserva `No`, `Steady`, `Up` i `Down`, perquè els dos sentits del canvi de dosi hi tenen més suport.
+- **Laboratori.** Es fan servir les categories originals d’`A1Cresult` i `max_glu_serum`. Conserven tant el nivell del resultat com la categoria literal `None`, que vol dir que el resultat no està disponible al conjunt de dades. Es desconeix si la prova es va arribar a fer. Les representacions derivades de disponibilitat, nivell i resultat elevat es conserven al CSV base per a l’EDA.
 
-## 3. Dades absents i variables categòriques
+### 3.2 Abast de l’anàlisi exploratòria
 
-- **Especialitat mèdica.** Es conserva `Missing` a `medical_specialty` perquè l’absència d’informació pot reflectir la via d’ingrés. El criteri documentat agrupa a `Other` les especialitats amb menys de 500 registres per reduir la cardinalitat i afavorir l’estabilitat dels models. La reducció de 70 a 14 categories i el percentatge aproximat de l’1,3% consten al DOCX com a xifres de la preparació anterior i queden pendents de comprovar amb la cohort vigent.
-- **Diagnòstics.** S’agrupen els codis ICD-9 per famílies per reduir la cardinalitat de `diag_1`, `diag_2` i `diag_3`. El DOCX justifica `Other` amb un llindar del 3,5% de l’article de referència. El notebook aplica una correspondència fixa de codis, de manera que el llindar documentat i la regla implementada s’han de descriure explícitament.
-- **Proves de laboratori.** A `A1Cresult` i `max_glu_serum`, el valor `None` indica que el resultat no està disponible al conjunt de dades. Es preserva aquesta absència perquè pot contenir informació predictiva.
+L’anàlisi exploratòria de dades (EDA) descriu la cohort completa, el subconjunt d’un ingrés per pacient i els episodis addicionals. La cohort completa inclou els altres dos conjunts i un mateix pacient pot aparèixer en tots dos subconjunts. Les comparacions de proporcions de readmissió, les comparacions de predictors per classe i les associacions entre predictors, com ara la correlació de Spearman i la V de Cramér, són descriptives. Una inferència a partir d’aquestes comparacions requeriria tenir en compte l’agrupació dels ingressos per pacient.
 
-## 4. Edat, medicació i variables descartades
+La mida del clúster és el nombre d’ingressos elegibles del pacient durant la finestra del conjunt de dades. Les proporcions de readmissió per mida es calculen sobre els ingressos de cada mida, mentre que la distribució de pacients per mida compta cada pacient una vegada. La mida s’utilitza només per descriure la cohort, ja que pot incloure ingressos posteriors a l’alta que es vol avaluar. [Anàlisi exploratòria](../notebooks/02_Exploratory_Data_Analysis.ipynb)
 
-- **Edat.** Cada interval es representa pel seu punt mitjà per facilitar la interpretació en models lineals. El valor continua representant una franja d’edat.
-- **Medicació.** En els fàrmacs orals, `Up` i `Down` s’agrupen en `Change` per la seva baixa freqüència. Es mantenen `No` i `Steady`. Per a la insulina es conserven els quatre estats perquè els augments i les reduccions de dosi tenen més representació.
-- **Variables excloses del conjunt inicial.** `weight` té prop d’un 96% de valors absents. El DOCX justifica l’exclusió de `payer_code` per l’elevada proporció de valors absents i la rellevància clínica limitada que li atribueix. `examide` i `citoglipton` tenen un únic valor, `No`, i no aporten variància. El DOCX anomena aquesta última variable `citagliptin`, mentre que el notebook utilitza `citoglipton`. Les quatre variables es conserven al CSV base i a l’EDA.
+### 3.3 Selecció inicial de 25 predictors
 
-## 5. Variables derivades i multicol·linealitat
+La selecció del 03 és el punt de partida dels GEE i dels futurs experiments. Els estudis posteriors poden avaluar altres conjunts de predictors. La taula agrupa les variables per domini i distingeix els 11 predictors numèrics, els 3 binaris i els 11 categòrics. [Preprocessament](../notebooks/03_Preprocessing.ipynb)
 
-El DOCX identifica redundància potencial en els recomptes de medicació i de canvis, i en les tres representacions de cada prova de laboratori (`*_measured`, `*_level` i `*_high`). Per als agregats, el DOCX indica selecció manual. El document es refereix a `diabetis_med_count`, mentre que el notebook calcula `oral_med_count`.
+| Domini | Numèrics | Binaris | Categòrics |
+| --- | --- | --- | --- |
+| Demografia | `age` | `gender` | `race` |
+| Ús de serveis | `number_outpatient`, `number_emergency`, `number_inpatient` | — | — |
+| Ingrés i alta | `time_in_hospital` | — | `admission_type_id`, `admission_source_id`, `discharge_disposition_id`, `medical_specialty` |
+| Diagnòstics | `number_diagnoses` | — | `diag_1`, `diag_2`, `diag_3` |
+| Procediments i laboratori | `num_lab_procedures`, `num_procedures` | — | `A1Cresult`, `max_glu_serum` |
+| Medicació | `num_medications`, `oral_med_count`, `total_changes` | `change`, `diabetesMed` | `insulin` |
 
-Hi ha col·linealitat exacta quan una columna del model es pot expressar com una combinació lineal exacta d’altres. Per exemple, `total_visits` és la suma dels tres recomptes de visites, de manera que incloure el total i tots els components crea aquesta dependència. Una correlació elevada indica que dues variables tendeixen a variar conjuntament i pot afectar l’estabilitat dels coeficients. La redundància entre les representacions de laboratori s’ha d’examinar tenint en compte la codificació amb què entren al model.
+El CSV base és més ampli que el conjunt inicial del model. S’hi conserven `weight` i `payer_code` per descriure’n les dades absents, però s’exclouen dels predictors per la proporció elevada d’absents i, en el cas de `payer_code`, per la seva rellevància clínica directa limitada. `examide` i `citoglipton` són constants a la cohort elegible. Els fàrmacs orals individuals s’ometen de la selecció inicial perquè el tractament oral ja hi està representat pels dos recomptes.
 
-Per a la regressió logística, el DOCX planteja dues opcions que continuen obertes.
+S’exclouen `total_visits` i `total_procedures` perquè els components ja són predictors. Afegir un total amb tots els seus components pot introduir dependència lineal exacta. També s’omet `medication_complexity`, una ràtio de `num_medications` i `time_in_hospital`, i les representacions derivades de laboratori, perquè dupliquen informació dels camps seleccionats. `diabetesMed` es manté com a indicador global de tractament. La seva relació lògica amb els estats d’insulina i el recompte oral és compatible amb un disseny de rang complet, tal com mostra el diagnòstic del 03.
 
-- **Regularització L1 (Lasso).** Incorporar les variables derivades i deixar que la penalització en seleccioni un subconjunt en funció de les dades.
-- **Selecció manual amb criteri clínic.** Escollir una representació per domini segons la literatura per facilitar la interpretació dels coeficients. El DOCX posa `a1c_high` com a exemple, sense fixar l’elecció final.
+## 4. Particions i preprocessament
 
-El DOCX plantejava aplicar `StandardScaler` a `medication_complexity` perquè és una ràtio. El fet que sigui una ràtio no justifica per si sol l’escalat. La decisió dependrà dels requisits de cada algorisme. Si s’aplica `StandardScaler`, s’ajustarà amb les dades d’entrenament.
+### 4.1 Particions per pacient
 
-## 6. Models previstos i avaluació
+La predicció i l’avaluació tenen com a unitat l’ingrés. La unitat d’assignació a una partició és el pacient. Això evita que el model s’avaluï amb ingressos de pacients dels quals ja ha vist altres episodis durant l’ajust. El 03 ordena les files per `encounter_id` per donar una entrada reproduïble a `StratifiedGroupKFold`. L’algorisme genera set folds amb barreja i llavor 42, procurant mantenir les proporcions de les tres classes sota la restricció d’agrupar per pacient.
 
-El TFM compara un GEE multinomial nominal amb algorismes d’aprenentatge automàtic per predir el risc de readmissió en el moment de l’alta. La classe 1, readmissió en menys de 30 dies, és el resultat clínic principal dins del target de tres classes.
+| Partició | Folds | Ingressos | Pacients |
+| --- | --- | ---: | ---: |
+| `train` | 2–6 | 70.960 | 49.587 |
+| `validation` | 0 | 14.192 | 10.242 |
+| `test` | 1 | 14.191 | 10.161 |
 
-El model de referència s’ajusta amb `multgee::nomLORgee()` a R. Aquesta implementació substitueix l’opció inicial amb `statsmodels` després de verificar en dades sintètiques l’equivalència de l’estructura d’independència amb el logit multinomial no penalitzat i la viabilitat computacional de les dues estructures provades.
+Dins de `train` ja s’han assignat cinc folds interns, també estratificats i agrupats per pacient, amb llavor 42. Els experiments de validació creuada queden pendents. En cada iteració caldrà reajustar amb els altres quatre folds totes les transformacions que aprenen de les dades, incloent-hi les agrupacions, les imputacions, els nivells de codificació, l’escalat i l’eliminació de constants. El fold reservat es transformarà amb les regles d’aquell ajust.
 
-Es va considerar el CWGEE per abordar una possible mida informativa dels clústers (*informative cluster size*, ICS). A l’EDA, la distribució del target varia segons el nombre d’ingressos elegibles per pacient. Aquest patró descriptiu suggereix una possible relació entre la mida del clúster i el target. La presència d’ICS queda sense verificar. La verificació formal d’ICS i la implementació del CWGEE queden fora de l’abast del TFM. La possible presència d’ICS es documenta com a limitació metodològica i línia futura de recerca.
+### 4.2 Transformacions apreses
 
-L’anàlisi predictiva i l’avaluació dels models es fan a nivell d’ingrés hospitalari. L’ajust del GEE té en compte l’agrupació dels ingressos per pacient.
+Per preparar els dissenys actuals, les regles s’aprenen amb `train` i s’apliquen a `validation`. Les especialitats amb menys de **500 ingressos** d’ajust i els codis de cadascun dels tres camps administratius amb menys de **15 pacients diferents** s’agrupen a `Other`. Són llindars pragmàtics per reduir el nombre de nivells amb poc suport. Comptar pacients en els camps administratius evita que els ingressos repetits d’uns pocs individus facin passar un codi per ben representat. Els nivells existents `Missing` i `Other` queden exempts de l’agrupació.
 
-En la nova cohort, els tests bivariants convencionals que assumeixen independència de les observacions requereixen adaptar la inferència a l’agrupació per pacient abans d’aplicar-los. Els ingressos repetits d’un mateix pacient poden estar correlacionats.
+| Decisió | Disseny estadístic | Disseny per a arbres |
+| --- | --- | --- |
+| Imputació | Mediana d’ajust per a numèriques, moda per a binàries i `Missing` per a categòriques absents. | Mateixes regles. |
+| Codificació categòrica | *One-hot* amb el nivell més freqüent després d’agrupar i imputar com a referència. En cas d’empat, es tria el primer en ordre lexicogràfic. | *One-hot* amb un indicador per a cada nivell observat durant l’ajust. |
+| Categoria nova | S’envia a `Other` quan aquest nivell ha aparegut durant l’ajust. Si no hi ha `Other`, es fa servir la referència de la variable. | Mateixa regla per a `Other`. Si no hi ha `Other`, el bloc d’indicadors de la variable és tot de zeros. |
+| Escalat i constants | `StandardScaler` centra i escala les 11 numèriques amb els paràmetres d’ajust. Es treuen les columnes constants al disseny d’ajust. | Les variables mantenen l’escala original i es conserven les columnes constants. |
 
-## 7. Preparació i validació per al modelatge
+Si `Missing` apareix per primera vegada a les dades noves, s’aplica directament la referència al disseny estadístic i el bloc de zeros al d’arbres, fins i tot si hi ha un `Other` conegut. En el disseny estadístic, el recurs a la referència assigna al nivell nou la mateixa contribució que al nivell de referència. Les dues matrius són denses. El disseny estadístic vigent té 94 predictors transformats i és de rang complet amb l’intercept. El disseny per a arbres té 105 columnes. [Funcions de preprocessament](../src/preprocessing.py)
 
-**Comprovacions prèvies.** El mapatge ICD-9 compara la categoria numèrica de tres dígits per tractar els decimals dels límits. Els recomptes orals consideren actius els estats `Steady` i `Change`, amb els absents exclosos. Les proves amb el CSV vigent han confirmat que les dues correccions preserven tots els diagnòstics, agregats, identificadors i etiquetes. A l’EDA, es preserva el literal `None` per mesurar l’associació entre el resultat original i l’indicador de disponibilitat.
+**Absents administratius i reproductibilitat.** El 01 converteix els codis administratius d’absència en valors absents i passa les tres columnes a text amb `astype("string")`. Això preserva els absents, que s’escriuen com a camps buits al CSV, i manté el text dels codis vàlids. El 03 llegeix els camps buits com a absents i els codifica amb `Missing`. La prova d’exportació comprova aquest recorregut amb els codis 5, 18 i 9 i verifica que el literal de laboratori `None` es conserva.
 
-**Cohorts i particions.** La cohort completa és la principal. El manifest mestre assigna els pacients amb set folds de `StratifiedGroupKFold`, amb barreja i llavor 42. El fold 0 és validació, l’1 és test i els altres cinc són entrenament. `partition_manifest.csv` conserva la partició principal i el fold intern a `cv_fold` per als pacients de train. Cada fold intern ajustarà un preprocessador nou a partir de les dades sense transformacions apreses. La cohort històrica es fa servir com a referència descriptiva a l’EDA. Es reprodueix seleccionant l’ingrés elegible amb el menor `encounter_id` per pacient, amb la cronologia sense verificar. El test queda reservat per a l’avaluació final.
+### 4.3 Reconstrucció de les entrades
 
-**Predictors comuns.** El model de referència parteix dels 25 predictors inicials documentats a `03_Preprocessing.ipynb`. Es conserven per separat les tres posicions de diagnòstic, els resultats originals del laboratori i les quatre categories nominals d’`insulin`. L’edat es conserva com a punt mitjà numèric d’interval. El conjunt inicial exclou els fàrmacs orals individuals, les representacions derivades de laboratori i els agregats de visites, procediments i complexitat de medicació quan ja s’inclouen els seus components. `diabetesMed` expressa una regla lògica respecte a la insulina i el recompte oral en el CSV revisat. La seva inclusió es manté perquè la matriu inicial té rang complet.
+Es parteix de `data/processed/df_processed_all_encounters.csv` i de `data/processed/modeling/partition_manifest.csv`. El manifest té una fila per pacient amb el fold mestre, la partició i, per a `train`, el fold intern `cv_fold`. Es llegeix el CSV amb les opcions del 03 per preservar el literal `None` del laboratori i llegir els codis administratius com a text. S’assignen la partició i el fold intern per `patient_nbr` mantenint l’ordre original de les files. Amb `fit_preprocessing()` s’ajusten les regles sobre les files d’entrenament, amb l’identificador disponible per comptar el suport administratiu, i amb `transform_data()` s’apliquen a les files d’avaluació.
 
-**Preprocessament.** El llindar inicial d’especialitat mèdica és de 500 ingressos i el dels tres camps administratius és de 15 pacients diferents. El suport es calcula només amb les files d’ajust i els nivells per sota del llindar s’agrupen a `Other`. El llindar administratiu és una decisió pragmàtica de suport i estabilitat. La comprovació de separació queda pendent de l’ajust.
+`statistical_inputs.csv` reuneix les matrius estadístiques de `train` i `validation` amb `encounter_id`, `patient_nbr`, `readmitted` i `split`. Els identificadors permeten alinear cada predicció amb l’ingrés corresponent. L’intercept diagnòstic del 03 queda fora del CSV. L’script d’ajust l’afegeix quan construeix la matriu de disseny.
 
-El pipeline estadístic usa medianes d’entrenament per imputar les numèriques quan cal, escalat de les numèriques seleccionades i moda d’entrenament per a les binàries amb valors absents. Aplica codificació *one-hot* amb el nivell modal d’entrenament com a referència i descarta columnes transformades constants al train. El pipeline d’arbres conserva totes les categories codificades i les numèriques sense escalat. Les categories desconegudes van a `Other` si té suport a l’ajust. En cas contrari, el pipeline estadístic fa servir la referència, i el d’arbres genera un bloc de zeros. Aquesta primera alternativa dona al valor desconegut la mateixa contribució que al nivell de referència. `Missing` manté el seu nivell quan té suport a l’ajust. Si el nivell `Missing` és nou, el pipeline estadístic fa servir la referència i el d’arbres genera un bloc de zeros. La categoria de laboratori `None` es preserva com a valor literal.
+## 5. Models estadístics de referència
 
-**Metadades i diagnòstics.** `statistical_inputs.csv` conté els predictors transformats de train i validation al costat dels identificadors d’ingrés i de pacient, el target i la partició. El 03 comprova el rang i el nombre de condició amb un intercept temporal. L’exportació conserva els predictors sense aquest intercept ni expansió multinomial. La mida del clúster és descriptiva i es pot recomptar per pacient a partir de la cohort.
+Els dos GEE multinomials nominals s’han ajustat amb `multgee::nomLORgee()` sobre `train`. Comparteixen covariables, intercept, contrasts i pacient com a clúster. Estimen probabilitats marginals de les tres classes en funció dels predictors. Els errors estàndard robustos de tipus *sandwich* agrupats per pacient i els intervals de Wald del 95% permeten fer inferència sobre els coeficients tenint en compte la dependència intrapacient. Les ocasions es numeren dins de cada pacient a partir de l’ordre d’`encounter_id`.
 
-**Reconstrucció de datasets derivables.** Carrega `df_processed_all_encounters.csv` amb les opcions de lectura del 03 per preservar el literal `None` i els codis administratius. Assigna `split` i `cv_fold` a cada ingrés a partir de `partition_manifest.csv` per `patient_nbr`, mantenint l’ordre original dels ingressos. Pots recuperar així les cohorts de cada partició i els predictors en brut. Per a la referència històrica, selecciona el menor `encounter_id` per pacient. La mida del clúster es pot calcular comptant els ingressos del pacient dins de la cohort i partició corresponents.
+- **`independence`** fa servir una associació de treball nul·la entre dos ingressos del mateix pacient. La covariància robusta continua agrupada per pacient. Els intercepts s’inicialitzen amb els logaritmes de les ràtios de prevalences de `train` respecte de la classe 2 i els pendents comencen a zero.
+- **`time.exch`** permet associació dins del pacient i fa servir el mateix patró d’*odds ratios* locals per a tots els parells de posicions dins del clúster. Els *odds ratios* locals poden diferir segons les categories del resultat. La distància temporal real entre episodis queda fora d’aquesta estructura. L’ajust s’inicialitza amb els coeficients convergits d’`independence`.
 
-Per reproduir les matrius, utilitza les llistes de predictors del 03 i ajusta `fit_preprocessing()` amb train, incloent-hi `patient_nbr` per comptar el suport administratiu. Aplica `transform_data()` a validation amb el mateix ajust. Conserva els identificadors i el target al costat de les matrius per alinear-los. Dins de cada fold intern, ajusta el preprocessament de nou amb els altres folds i aplica’l al fold reservat. Les files de test es poden recuperar amb el manifest quan arribi l’avaluació final.
+Els dos ajustos han convergit. Comparar-los sobre els mateixos ingressos de validació permet examinar la sensibilitat de les prediccions a l’estructura d’associació de treball. [Script d’ajust](../src/GEE.R) · [Documentació de `multgee`](https://cran.r-project.org/web/packages/multgee/vignettes/multgee_vignette.pdf)
 
-## 8. Primer model GEE multinomial
+La classe de referència és la **2**. Els coeficients descriuen els contrasts **0 vs. 2** i **1 vs. 2** en escala logarítmica. Exponenciar-los dona els *odds ratios* ajustats del contrast corresponent. Amb les altres covariables constants, l’*odds ratio* d’una numèrica estandarditzada correspon a un increment d’una desviació estàndard de `train`. El d’un indicador categòric compara el nivell amb la categoria de referència del predictor. Són associacions estimades.
 
-El notebook `04_GEEs_Baselines.ipynb` llegeix `statistical_inputs.csv`, que conserva la partició mestra i les 94 columnes transformades del 03. A `src/GEE.R`, la fórmula hi afegeix un intercept i `nomLORgee()` ajusta els dos contrasts, 0 vs. 2 i 1 vs. 2, amb errors estàndard robustos per pacient. S’ajusta primer l’estructura `independence`, amb independència de treball entre ingressos. L’estructura `time.exch` utilitza una estructura comuna d’odds ratios locals per parell de posicions i s’inicialitza amb els coeficients d’independència.
+Es va considerar el GEE ponderat per clúster (CWGEE) perquè a l’EDA la distribució del resultat varia segons el nombre d’ingressos elegibles del pacient. Si la mida del clúster és informativa (ICS), és a dir, si la distribució del resultat depèn de la mida un cop considerades les covariables, la ponderació inversa al nombre d’ingressos permet igualar el pes total dels pacients amb més episodis i amb menys. El patró descriptiu motiva la pregunta, però no estableix la presència d’ICS. La verificació formal i el CWGEE queden fora de l’abast del TFM. La possible ICS es conserva com a limitació i línia futura de recerca. L’avaluació vigent és per ingrés, sense pesos inversos pel nombre d’ingressos del pacient.
 
-Les probabilitats de validació es reconstrueixen en R a partir dels coeficients amb un softmax estable i es guarden amb els identificadors. S’alineen amb el target original en Python. La regla inicial és `argmax`. El comparador ingenu utilitza les prevalences de train. El Brier multiclasse és la mitjana de la suma dels tres errors quadràtics per ingrés. El test queda reservat per a l’avaluació final.
+## 6. Avaluació feta i decisions pendents
 
-Per reproduir l’ajust cal tenir R disponible com a `Rscript` i instal·lar multgee des de CRAN amb `install.packages("multgee")`. La sessió d’R i els paquets carregats queden registrats a `r_session_info.txt`. Els models, els coeficients, les prediccions, les mètriques i les figures es desen sota `data/processed/modeling/gee_baseline/`. El notebook 04 reutilitza per defecte els ajustos desats. L’opció `REFIT_GEE` permet tornar-los a ajustar explícitament.
+### 6.1 Avaluació sobre validation
+
+R obté les probabilitats dels dos GEE aplicant un *softmax* als predictors lineals dels contrasts i al valor zero de la classe de referència. El 04 alinea aquestes probabilitats amb el resultat observat mitjançant `encounter_id` i comprova la coincidència del pacient. El comparador assigna a cada ingrés les mateixes tres probabilitats, iguals a les prevalences de classe a `train`. Amb la regla `argmax`, es prediu la classe amb la probabilitat més alta. En el comparador això dona sempre la classe majoritària de `train`. [Avaluació dels GEE](../notebooks/04_GEEs_Baselines.ipynb)
+
+- **Classificació.** L’*accuracy*, la *balanced accuracy* i l’F1 macro resumeixen els encerts i el rendiment entre classes. La precisió, la sensibilitat, l’F1 i el nombre de casos observats es presenten per classe. Les matrius de confusió mostren recomptes i proporcions dins de cada classe observada.
+- **Discriminació.** Les corbes ROC i precisió–sensibilitat comparen cada classe amb les altres dues (*one-vs-rest*) a partir de la probabilitat corresponent. Es calcula ROC-AUC i *Average Precision* per classe i la mitjana macro de totes dues mètriques. La corba precisió–sensibilitat ajuda a interpretar la discriminació d’una classe minoritària com la 1.
+- **Qualitat de les probabilitats i calibratge.** La pèrdua logarítmica penalitza assignar poca probabilitat a la classe observada. El Brier multiclasse promitja, per ingrés, la suma dels tres errors quadràtics de probabilitat. També es calcula el Brier de la classe 1. La corba de calibratge de la classe 1 compara la probabilitat mitjana predita amb la proporció observada en els intervals ocupats d’una graella de deu intervals d’igual amplada. Els recomptes i l’histograma indiquen on es concentren les prediccions i ajuden a interpretar els intervals amb poc suport. La corba avalua les probabilitats tal com s’han calculat. Un recalibratge seria un ajust addicional que les modificaria.
+
+A `validation`, els dos GEE tenen una *Average Precision* de la classe 1 de prop de 0,218, davant de 0,114 per al comparador. Amb `argmax`, `independence` identifica 47 casos i `time.exch` n’identifica 37, dels 1.616 casos de classe 1. El resultat il·lustra la diferència entre ordenar els ingressos segons el risc i classificar-los amb una regla concreta. La comparació de les dues estructures és descriptiva en aquesta partició.
+
+### 6.2 Decisions pendents
+
+- Desenvolupar i comparar els models d’aprenentatge automàtic amb els folds interns de `train`. Els algorismes i les configuracions encara s’han de concretar.
+- Decidir si l’*Average Precision* de la classe 1 serà la mètrica principal de selecció, atès l’interès clínic per aquesta classe i la seva baixa prevalença.
+- Fixar el protocol si es decideix aplicar un llindar específic a la classe 1 o recalibrar les probabilitats, inclosa la separació entre les dades que s’utilitzin per prendre aquestes decisions i les d’avaluació final.
+- Concretar el reajust final amb `train + validation`, un cop fixades les decisions metodològiques. El conjunt `test` queda reservat per a l’avaluació final dels models.

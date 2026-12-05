@@ -6,7 +6,7 @@ channels:
 
 dependencies:
   - python=3.11
-  - pandas
+  - pandas=3.1.1
   - numpy
   - scipy
   - scikit-learn
@@ -16,3 +16,11 @@ dependencies:
   - ipykernel
   - pytest
   - pip
+  - r-base=4.6.2
+  - c-compiler
+  - cxx-compiler
+  - fortran-compiler
+  - make
+
+variables:
+  MULTGEE_VERSION: "1.9.0"
