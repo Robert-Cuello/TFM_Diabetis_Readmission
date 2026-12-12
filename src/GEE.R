@@ -1,155 +1,83 @@
-# Fit the nominal multinomial GEE reference models for hospital readmission.
-# Python launches Rscript --vanilla with two directory arguments after GEE.R.
-# The first contains statistical_inputs.csv and the second receives the fitted
-# models, coefficient tables, validation probabilities and run details.
+# Fit the reference GEEs or a time.exch design for notebook 04b.
+# Baseline: Rscript --vanilla GEE.R MODELING_DIR OUTPUT_DIR
+# Search: Rscript --vanilla GEE.R --cv FITTING.csv EVALUATION.csv OUTPUT_DIR
+# Final fit: Rscript --vanilla GEE.R --refit FITTING.csv OUTPUT_DIR
 library(multgee)
 
 args <- commandArgs(trailingOnly = TRUE)
+cv_mode <- length(args) == 4L && args[1] == "--cv"
+refit_mode <- length(args) == 3L && args[1] == "--refit"
+baseline_mode <- length(args) == 2L && !(args[1] %in% c("--cv", "--refit"))
+if (cv_mode) {
+    train <- read.csv(args[2], check.names = FALSE)
+    evaluation <- read.csv(args[3], check.names = FALSE)
+    output_dir <- args[4]
+} else if (refit_mode) {
+    train <- read.csv(args[2], check.names = FALSE)
+    output_dir <- args[3]
+} else if (baseline_mode) {
+    inputs <- read.csv(file.path(args[1], "statistical_inputs.csv"), check.names = FALSE)
+    train <- inputs[inputs$split == "train", ]
+    evaluation <- inputs[inputs$split == "validation", ]
+    output_dir <- args[2]
+} else {
+    stop("Use GEE.R MODELING_DIR OUTPUT_DIR or GEE.R --cv FITTING.csv EVALUATION.csv OUTPUT_DIR or GEE.R --refit FITTING.csv OUTPUT_DIR.")
+}
 
-modeling_dir <- args[1]
-output_dir <- args[2]
+id_cols <- c("encounter_id", "patient_nbr")
+metadata_cols <- c(id_cols, "readmitted", "split", "cv_fold", "fold")
 
-dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
-
-# Keep the original predictor labels in the CSV for reporting.
-df <- read.csv(
-    file.path(modeling_dir, "statistical_inputs.csv"),
-    check.names = FALSE
+stopifnot(
+    nrow(train) > 0L, !anyDuplicated(names(train)),
+    all(c(id_cols, "readmitted") %in% names(train)),
+    !anyNA(train[, id_cols]), !anyDuplicated(train$encounter_id),
+    setequal(train$readmitted, c(0, 1, 2))
 )
+features <- setdiff(names(train), metadata_cols)
+stopifnot(length(features) > 0L, !("(Intercept)" %in% features))
+if (!refit_mode) {
+    stopifnot(
+        nrow(evaluation) > 0L, !anyDuplicated(names(evaluation)), all(id_cols %in% names(evaluation)),
+        !anyNA(evaluation[, id_cols]), !anyDuplicated(evaluation$encounter_id),
+        identical(features, setdiff(names(evaluation), metadata_cols))
+    )
+}
+if (cv_mode) {
+    stopifnot(
+        !any(evaluation$patient_nbr %in% train$patient_nbr),
+        !any(evaluation$encounter_id %in% train$encounter_id)
+    )
+}
 
-# Estimate coefficients on train and reserve validation for prediction.
-train <- df[df$split == "train", ]
-validation <- df[df$split == "validation", ]
-
-metadata_cols <- c(
-    "encounter_id",
-    "patient_nbr",
-    "readmitted",
-    "split"
-)
-
-# Identifiers, outcome and split identify rows and clusters outside the design.
-features <- setdiff(names(df), metadata_cols)
-
-# Put each patient's rows together and order them by encounter ID.
-train <- train[
-    order(train$patient_nbr, train$encounter_id),
-]
-
+# The occasion counter restarts for each patient in encounter-ID order.
+train <- train[order(train$patient_nbr, train$encounter_id), ]
 patient <- train$patient_nbr
-
-# Each contiguous run is one patient, so the position counter restarts at 1.
 occasion <- sequence(rle(patient)$lengths)
 
 x_train <- train[, features, drop = FALSE]
-x_validation <- validation[, features, drop = FALSE]
+stopifnot(all(vapply(x_train, is.numeric, logical(1))), all(is.finite(as.matrix(x_train))))
 
-# Use the same formula-safe names in both designs. Report the original CSV
-# labels alongside the estimates after fitting.
+# Use formula-safe names and keep the original labels for reporting.
 r_names <- make.names(features, unique = TRUE)
-
 names(x_train) <- r_names
-names(x_validation) <- r_names
 
-# The last factor level (>30 days, class 2) is the multinomial reference.
-# nomLORgee estimates contrasts for classes 0 and 1 against that reference.
-x_train$readmitted <- factor(
-    train$readmitted,
-    levels = c(0, 1, 2)
-)
-
-model_formula <- reformulate(
-    r_names,
-    response = "readmitted"
-)
-
-# The formula supplies the intercept for both designs. Remove the response
-# from the validation formula so construction uses predictor values alone.
-train_design <- model.matrix(
-    model_formula,
-    x_train
-)
-
-validation_design <- model.matrix(
-    delete.response(terms(model_formula)),
-    x_validation
-)
+# The last factor level is the reference for the two multinomial contrasts.
+x_train$readmitted <- factor(train$readmitted, levels = c(0, 1, 2))
+model_formula <- reformulate(r_names, response = "readmitted")
+train_design <- model.matrix(model_formula, x_train)
+if (!refit_mode) {
+    x_evaluation <- evaluation[, features, drop = FALSE]
+    stopifnot(all(vapply(x_evaluation, is.numeric, logical(1))), all(is.finite(as.matrix(x_evaluation))))
+    names(x_evaluation) <- r_names
+    evaluation_design <- model.matrix(delete.response(terms(model_formula)), x_evaluation)
+    stopifnot(identical(colnames(train_design), colnames(evaluation_design)))
+}
 
 feature_names <- c("(Intercept)", features)
-
 p <- length(feature_names)
+expected_coefficients <- c("beta10", paste0(r_names, ":1"), "beta20", paste0(r_names, ":2"))
 
-# The coefficient vectors must multiply matching columns in both designs.
-stopifnot(
-    identical(
-        colnames(train_design),
-        colnames(validation_design)
-    )
-)
-
-seed <- 42
-
-control <- LORgee_control(
-    tolerance = 1e-6,
-    maxiter = 60,
-    TRACE = TRUE
-)
-
-counts <- table(x_train$readmitted)
-
-# Initialize the intercepts with log prevalence ratios against class 2.
-# Each contrast has p coefficients, with its predictor slopes starting at 0.
-start <- numeric(2 * p)
-
-start[1] <- log(counts[1] / counts[3])
-start[p + 1] <- log(counts[2] / counts[3])
-
-# The first fit uses working independence within patient clusters. The cluster
-# IDs still determine the sandwich covariance used for inference.
-set.seed(seed)
-
-gee_independence <- nomLORgee(
-    formula = model_formula,
-    data = x_train,
-    id = patient,
-    repeated = occasion,
-    LORstr = "independence",
-    bstart = start,
-    control = control
-)
-
-print("Independence GEE")
-print(gee_independence$convergence)
-
-# Use the first fit as a starting point only after it has converged.
-stopifnot(
-    isTRUE(gee_independence$convergence$conv)
-)
-
-
-# Time exchangeability uses the same local odds-ratio structure for all pairs
-# of occasions within a patient. Start from the independence coefficients to
-# give the second fit an initial estimate under the same marginal mean model.
-set.seed(seed)
-
-gee_time_exch <- nomLORgee(
-    formula = model_formula,
-    data = x_train,
-    id = patient,
-    repeated = occasion,
-    LORstr = "time.exch",
-    bstart = coef(gee_independence),
-    control = control
-)
-
-print("Time-exchangeable GEE")
-print(gee_time_exch$convergence)
-
-# Export and predict only after the second fit has converged as well.
-stopifnot(
-    isTRUE(gee_time_exch$convergence$conv)
-)
-
+control <- LORgee_control(tolerance = 1e-6, maxiter = 60, TRACE = baseline_mode)
 
 # Given a converged nomLORgee fit, return a table of estimates, patient-cluster
 # robust standard errors and 95% Wald intervals on the log-odds scale.
@@ -175,36 +103,6 @@ extract_coefficients <- function(fit) {
 
     return(coefficients)
 }
-
-coefficients_independence <- extract_coefficients(
-    gee_independence
-)
-
-coefficients_time_exch <- extract_coefficients(
-    gee_time_exch
-)
-
-head(coefficients_independence)
-head(coefficients_time_exch)
-
-# Check the stored contrast and feature order before reshaping coefficients.
-expected_coefficients <- c(
-    "beta10",
-    paste0(r_names, ":1"),
-    "beta20",
-    paste0(r_names, ":2")
-)
-
-stopifnot(
-    identical(
-        names(coef(gee_independence)),
-        expected_coefficients
-    ),
-    identical(
-        names(coef(gee_time_exch)),
-        expected_coefficients
-    )
-)
 
 # Given a fitted model and a design matrix with the fitted column order,
 # return a matrix of class 0, 1 and 2 probabilities in design-row order.
@@ -242,121 +140,113 @@ predict_probabilities <- function(fit, design) {
     return(probabilities)
 }
 
-# Reproduce the fitted train probabilities to check the coefficient layout
-# and class order before applying the same calculation to validation.
-stopifnot(
-    max(abs(
-        fitted(gee_independence) -
-        predict_probabilities(gee_independence, train_design)
-    )) < 1e-8,
+models <- if (baseline_mode) c("independence", "time.exch") else "time.exch"
+start <- NULL
+if (baseline_mode) {
+    # The reference independence fit starts from the fitting prevalences.
+    counts <- table(x_train$readmitted)
+    start <- numeric(2 * p)
+    start[1] <- log(counts[1] / counts[3])
+    start[p + 1] <- log(counts[2] / counts[3])
+}
+dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
+stopifnot(dir.exists(output_dir))
 
-    max(abs(
-        fitted(gee_time_exch) -
-        predict_probabilities(gee_time_exch, train_design)
-    )) < 1e-8
-)
+fit_rows <- list()
+baseline_fits <- list()
+baseline_predictions <- list()
 
-probabilities_independence <- predict_probabilities(
-    gee_independence,
-    validation_design
-)
-
-probabilities_time_exch <- predict_probabilities(
-    gee_time_exch,
-    validation_design
-)
-
-# Attach row keys so Python can align predictions with the observed outcomes.
-validation_ids <- validation[, c(
-    "encounter_id",
-    "patient_nbr"
-)]
-
-predictions_independence <- cbind(
-    validation_ids,
-    probabilities_independence
-)
-
-predictions_time_exch <- cbind(
-    validation_ids,
-    probabilities_time_exch
-)
-
-# Require a finite, normalized probability vector for every validation row.
-stopifnot(
-    all(is.finite(probabilities_independence)),
-    all(is.finite(probabilities_time_exch)),
-    all(abs(rowSums(probabilities_independence) - 1) < 1e-12),
-    all(abs(rowSums(probabilities_time_exch) - 1) < 1e-12)
-)
-
-fit_summary <- data.frame(
-    model = c("independence", "time.exch"),
-
-    converged = c(
-        gee_independence$convergence$conv,
-        gee_time_exch$convergence$conv
-    ),
-
-    iterations = c(
-        gee_independence$convergence$niter,
-        gee_time_exch$convergence$niter
-    ),
-
-    criterion = c(
-        gee_independence$convergence$criterion,
-        gee_time_exch$convergence$criterion
+for (model in models) {
+    summary <- data.frame(
+        model = model, converged = FALSE, iterations = NA_integer_,
+        criterion = NA_real_, elapsed_seconds = NA_real_, status = "not_attempted",
+        warnings = "", error = ""
     )
-)
+    warnings <- character()
+    set.seed(42)
+    started <- proc.time()[["elapsed"]]
+    result <- tryCatch(
+        withCallingHandlers({
+            fit <- nomLORgee(
+                formula = model_formula, data = x_train, id = patient, repeated = occasion,
+                LORstr = model, bstart = start, control = control
+            )
+            convergence <- fit$convergence
+            summary$converged <- isTRUE(convergence$conv)
+            if (length(convergence$niter) == 1L) summary$iterations <- convergence$niter
+            if (length(convergence$criterion) == 1L) summary$criterion <- convergence$criterion
 
+            if (summary$converged) {
+                beta <- coef(fit)
+                stopifnot(identical(names(beta), expected_coefficients), all(is.finite(beta)))
+                stopifnot(max(abs(fitted(fit) - predict_probabilities(fit, train_design))) < 1e-8)
+                if (!refit_mode) {
+                    probabilities <- predict_probabilities(fit, evaluation_design)
+                    stopifnot(
+                        all(is.finite(probabilities)),
+                        all(abs(rowSums(probabilities) - 1) < 1e-12)
+                    )
+                    predictions <- cbind(evaluation[, id_cols], probabilities)
+                }
+                summary$status <- "success"
+            } else {
+                summary$status <- "non_converged"
+            }
+        }, warning = function(warning) {
+            warnings <<- c(warnings, conditionMessage(warning))
+            invokeRestart("muffleWarning")
+        }),
+        error = identity
+    )
+    summary$elapsed_seconds <- proc.time()[["elapsed"]] - started
+    summary$warnings <- paste(unique(warnings), collapse = " | ")
+    if (inherits(result, "error")) {
+        summary$status <- "error"
+        summary$error <- conditionMessage(result)
+    }
+    fit_rows[[model]] <- summary
+
+    if (baseline_mode) {
+        if (summary$status != "success") {
+            print(summary)
+            stop("The baseline fits are incomplete. See the fit diagnostics above.")
+        }
+        baseline_fits[[model]] <- fit
+        baseline_predictions[[model]] <- predictions
+        # The reference time.exch fit starts from successful independence coefficients.
+        start <- coef(fit)
+    }
+}
+
+fit_summary <- do.call(rbind, fit_rows)
 print(fit_summary)
-
-
-# The RDS files retain the fitted objects for later inspection in R.
-saveRDS(
-    gee_independence,
-    file.path(output_dir, "model_independence.rds")
-)
-
-saveRDS(
-    gee_time_exch,
-    file.path(output_dir, "model_time.exch.rds")
-)
-
-# Python reads these tables to interpret the contrasts and obtain odds ratios.
-write.csv(
-    coefficients_independence,
-    file.path(output_dir, "coefficients_independence.csv"),
-    row.names = FALSE
-)
-
-write.csv(
-    coefficients_time_exch,
-    file.path(output_dir, "coefficients_time.exch.csv"),
-    row.names = FALSE
-)
-
-# The evaluation notebook uses these keyed probabilities for its metrics.
-write.csv(
-    predictions_independence,
-    file.path(output_dir, "validation_predictions_independence.csv"),
-    row.names = FALSE
-)
-
-write.csv(
-    predictions_time_exch,
-    file.path(output_dir, "validation_predictions_time.exch.csv"),
-    row.names = FALSE
-)
-
-# Record convergence diagnostics and the software environment for reproducibility.
-write.csv(
-    fit_summary,
-    file.path(output_dir, "fit_summary.csv"),
-    row.names = FALSE
-)
-
-writeLines(
-    capture.output(sessionInfo()),
-    file.path(output_dir, "r_session_info.txt")
-)
+summary_path <- file.path(output_dir, "fit_summary.csv")
+if (cv_mode) {
+    # Publish the summary last so Python can recover a finished fit on resume.
+    if (fit_summary$status == "success") {
+        temporary_predictions <- tempfile(tmpdir = output_dir)
+        write.csv(predictions, temporary_predictions, row.names = FALSE)
+        stopifnot(file.rename(temporary_predictions, file.path(output_dir, "predictions.csv")))
+    }
+    temporary_summary <- tempfile(tmpdir = output_dir)
+    write.csv(fit_summary, temporary_summary, row.names = FALSE)
+    stopifnot(file.rename(temporary_summary, summary_path))
+} else if (refit_mode) {
+    if (fit_summary$status == "success") {
+        saveRDS(fit, file.path(output_dir, "model_time.exch.rds"))
+        write.csv(extract_coefficients(fit), file.path(output_dir, "coefficients_time.exch.csv"), row.names = FALSE)
+    }
+    write.csv(fit_summary, summary_path, row.names = FALSE)
+} else {
+    for (model in models) {
+        fit <- baseline_fits[[model]]
+        saveRDS(fit, file.path(output_dir, paste0("model_", model, ".rds")))
+        write.csv(extract_coefficients(fit),
+                  file.path(output_dir, paste0("coefficients_", model, ".csv")), row.names = FALSE)
+        write.csv(baseline_predictions[[model]],
+                  file.path(output_dir, paste0("validation_predictions_", model, ".csv")), row.names = FALSE)
+    }
+    write.csv(fit_summary[, c("model", "converged", "iterations", "criterion")],
+              summary_path, row.names = FALSE)
+}
+writeLines(capture.output(sessionInfo()), file.path(output_dir, "r_session_info.txt"))

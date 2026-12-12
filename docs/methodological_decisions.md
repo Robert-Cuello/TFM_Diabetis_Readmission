@@ -63,7 +63,7 @@ La predicció i l’avaluació tenen com a unitat l’ingrés. La unitat d’ass
 | `validation` | 0 | 14.192 | 10.242 |
 | `test` | 1 | 14.191 | 10.161 |
 
-Dins de `train` ja s’han assignat cinc folds interns, també estratificats i agrupats per pacient, amb llavor 42. Els experiments de validació creuada queden pendents. En cada iteració caldrà reajustar amb els altres quatre folds totes les transformacions que aprenen de les dades, incloent-hi les agrupacions, les imputacions, els nivells de codificació, l’escalat i l’eliminació de constants. El fold reservat es transformarà amb les regles d’aquell ajust.
+Dins de `train` ja s’han assignat cinc folds interns, també estratificats i agrupats per pacient, amb llavor 42. En cada iteració de validació creuada s’ajusten amb els altres quatre folds totes les transformacions que aprenen de les dades, incloent-hi les agrupacions, les imputacions, els nivells de codificació, l’escalat i l’eliminació de constants. El fold reservat es transforma amb les regles d’aquell ajust.
 
 ### 4.2 Transformacions apreses
 
@@ -111,9 +111,27 @@ R obté les probabilitats dels dos GEE aplicant un *softmax* als predictors line
 
 A `validation`, els dos GEE tenen una *Average Precision* de la classe 1 de prop de 0,218, davant de 0,114 per al comparador. Amb `argmax`, `independence` identifica 47 casos i `time.exch` n’identifica 37, dels 1.616 casos de classe 1. El resultat il·lustra la diferència entre ordenar els ingressos segons el risc i classificar-los amb una regla concreta. La comparació de les dues estructures és descriptiva en aquesta partició.
 
-### 6.2 Decisions pendents
+### 6.2 Optimització interna del GEE
+
+El 04b utilitza el GEE nominal multinomial amb `time.exch`, pacient com a clúster i classe 2 com a referència. Manté la tolerància de convergència de `1e-6` i el màxim de 60 iteracions. A conserva els 25 predictors inicials. F representa el laboratori amb disponibilitat i gravetat ordinal. G representa el laboratori amb disponibilitat i un indicador de resultat elevat. S’exclouen els indicadors dels fàrmacs orals individuals pel poc suport d’alguns nivells. Incloure’ls amb els recomptes derivats o sumar el total de visites als seus components introdueix dependències lineals exactes. [Notebook d’optimització](../notebooks/04b_GEE_Optimization.ipynb)
+
+Abans d’agrupar els nivells poc freqüents, es combinen els tipus d’ingrés `7` (trauma) i `1` (urgències). El tipus `4` («Newborn») passa a `Missing` com a tipus indeterminat perquè sis dels set ingressos amb aquest codi a `train` corresponen a adults. Els tipus d’alta `24` i `3` s’agrupen com a destinació a un centre de cures d’infermeria i es perd el detall de certificació. Les recodificacions es van decidir explorant tot `train` i s’apliquen als dos costats de cada fold. Abans del canvi, el nivell `Other` del tipus d’ingrés no contenia la classe `<30` en excloure el fold 1 ni la classe `>30` en excloure el fold 3. Això donava una direcció de separació quasi-completa. Amb les recodificacions, els nivells observats dels efectes principals tenen suport en les tres classes als cinc subconjunts d’ajust. Durant la cerca es registren el suport per classe, el rang i el nombre de condició amb l’intercept per als dissenys utilitzats. [Diccionari de codis](../data/raw/IDS_mapping.csv)
+
+S’exploren tres blocs de transformacions. El primer substitueix els termes lineals d’edat, estada, medicació, procediments de laboratori i nombre de diagnòstics per splines naturals de 3 o 4 graus de llibertat o per una B-spline cúbica de 4. El segon aplica `log1p` als tres recomptes de visites, opcionalment amb indicadors de recompte positiu. El tercer afegeix el bloc d’interaccions d’utilització, el clínic o tots dos. Cada interacció inclou els productes de les columnes transformades de la parella i conserva els efectes principals.
+
+1. **Exploració individual.** S’ajusten les nou especificacions de cada conjunt A, F i G al fold 0 intern de `train`. Inclouen el disseny base i les alternatives d’un sol bloc. El fold 0 es va fixar abans de la cerca.
+2. **Combinació.** Dins de cada conjunt, es pren la millor alternativa vàlida de cada bloc si supera estrictament l’AP de la classe 1 del seu disseny base. Es prova una combinació nova per conjunt quan escau. Un disseny base fallit deixa el conjunt sense proposta combinada, però les seves alternatives vàlides encara poden passar a la llista curta.
+3. **Validació creuada de la llista curta.** Les cinc millors configuracions vàlides segons l’AP de la classe 1 passen als quatre folds restants i es recupera el resultat del fold 0. En cas d’empat es manté l’ordre de les configuracions al notebook. Es requereixen cinc ajustos vàlids per reconstruir les prediccions OOF completes. Es calculen l’AP de la classe 1, la log loss multiclasse i el Brier de la classe 1 sobre el conjunt OOF i com a mitjana dels folds.
+
+Aquesta cerca de fins a 50 ajustos redueix el cost del producte cartesià i permet avaluar l’aportació de cada bloc abans de combinar-los. Pot deixar fora combinacions amb millores que només apareixen conjuntament. Les mètriques OOF serveixen per a la comparació interna i poden ser optimistes perquè el fold 0 també determina la llista curta. Els 47 ajustos han convergit. La primera fase aporta 27 ajustos, la segona recupera els tres dissenys base i la tercera afegeix 20 ajustos. Els cinc candidats tenen prediccions OOF completes. G amb interaccions clíniques lidera l’AP mitjana de la classe 1 (0,212966). La selecció manual provisional és G lineal amb recomptes originals i sense interaccions (0,212742). La diferència de 0,000225 en AP mitjana motiva prioritzar la parsimònia.
+
+La regla de decisió s’ajusta amb les probabilitats OOF de la selecció i la mateixa graella que a CatBoost i Random Forest. Es maximitza la *balanced accuracy* dins del límit d’un punt percentual de pèrdua d’*accuracy* respecte d’*argmax*. Els desempats es fan pel *recall* de la classe 1 i per l’*accuracy*. Els pesos provisionals `NO`, `<30` i `>30` són 1, 2,5 i 1,25. A OOF augmenten el *recall* de la classe 1 del 2,08% al 13,77%, amb una pèrdua d’*accuracy* de 0,93 punts i una baixada de precisió del 37,58% al 28,78%. Els pesos s’apliquen als scores de decisió i es conserven les probabilitats originals.
+
+El reajustament del GEE seleccionat està preparat amb tot `train` i queda pendent d’execució. [Selecció i regla OOF al 04b](../notebooks/04b_GEE_Optimization.ipynb)
+
+### 6.3 Decisions pendents
 
 - Desenvolupar i comparar els models d’aprenentatge automàtic amb els folds interns de `train`. Els algorismes i les configuracions encara s’han de concretar.
-- Decidir si l’*Average Precision* de la classe 1 serà la mètrica principal de selecció, atès l’interès clínic per aquesta classe i la seva baixa prevalença.
+- Confirmar la selecció definitiva del GEE i comparar posteriorment els models amb el mateix protocol d’avaluació.
 - Fixar el protocol si es decideix aplicar un llindar específic a la classe 1 o recalibrar les probabilitats, inclosa la separació entre les dades que s’utilitzin per prendre aquestes decisions i les d’avaluació final.
 - Concretar el reajust final amb `train + validation`, un cop fixades les decisions metodològiques. El conjunt `test` queda reservat per a l’avaluació final dels models.
