@@ -26,6 +26,32 @@ from sklearn.metrics import (
 LABELS = (0, 1, 2)
 
 
+def align_predictions(predictions, observed, metadata_cols, probability_cols):
+    """Align predictions indexed by encounter ID and validate the saved rows."""
+    if (predictions.index.hasnans or not predictions.index.is_unique
+            or set(predictions.index) != set(observed.index)):
+        raise ValueError("Prediction encounter IDs must match the observed encounters exactly.")
+
+    aligned = predictions.loc[observed.index]
+    if not aligned[metadata_cols].eq(observed[metadata_cols]).fillna(False).all().all():
+        raise ValueError("Prediction metadata must match the observed encounters.")
+
+    probabilities = aligned[probability_cols].to_numpy(dtype=float)
+    if not np.isfinite(probabilities).all() or ((probabilities < 0) | (probabilities > 1)).any():
+        raise ValueError("Predicted probabilities must be finite and in [0, 1].")
+    if not np.allclose(probabilities.sum(axis=1), 1.0, atol=1e-8, rtol=0):
+        raise ValueError("Predicted class probabilities must sum to 1.")
+
+    return aligned
+
+
+def validate_saved_selection(path, expected, dtype=None):
+    """Require a single saved configuration or decision rule matching the selection."""
+    saved = pd.read_csv(path, usecols=list(expected.index), dtype=dtype)
+    if len(saved) != 1 or not saved.iloc[0].eq(expected).fillna(False).all():
+        raise ValueError(f"{path} does not match the selected configuration or decision rule.")
+
+
 def calculate_metrics(y_true, probabilities):
     """Return overall and per-class metric tables for the given models.
 
@@ -94,38 +120,49 @@ def calculate_confusion_matrices(y_true, probabilities):
     return confusion_matrices
 
 
-def plot_confusion_matrices(confusion_matrices, class_names, normalize=False):
-    """Return a figure with one panel per model from the given count matrices.
+def plot_confusion_matrices(
+    confusion_matrices, class_names, normalize=False, show_counts=False
+):
+    """Plot one confusion matrix per model.
 
-    class_names labels classes 0, 1, and 2 in that order. Set normalize to show
-    percentages within each observed class. The default shows counts.
+    Set normalize=True to show percentages within each observed class.
+    Set show_counts=True to display counts alongside percentages.
     """
+
     fig, axes = plt.subplots(
         1, len(confusion_matrices), figsize=(15, 4), squeeze=False
     )
 
     for ax, (model, cm) in zip(axes[0], confusion_matrices.items()):
+
+        counts = cm
         values_format = None
         color_limits = None
+
         if normalize:
-            # Each row has its own denominator, the observed class count.
             cm = cm / cm.sum(axis=1, keepdims=True)
             values_format = ".1%"
             color_limits = {"vmin": 0, "vmax": 1}
 
-        ConfusionMatrixDisplay(
+        disp = ConfusionMatrixDisplay(
             confusion_matrix=cm,
-            display_labels=class_names,
+            display_labels=class_names
         ).plot(
             ax=ax,
             cmap="Blues",
             values_format=values_format,
             colorbar=False,
-            im_kw=color_limits,
+            im_kw=color_limits
         )
+
+        if normalize and show_counts:
+            for annotation, count in zip(disp.text_.flat, counts.flat):
+                annotation.set_text(f"{count:,}\n{annotation.get_text()}")
+
         ax.set_title(model)
 
     fig.tight_layout()
+
     return fig
 
 

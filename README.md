@@ -18,7 +18,7 @@ Source: UCI Machine Learning Repository.
 - `notebooks/01_Data_Preparation.ipynb` and `src/data_preparation.py` prepare the eligible cohort and write `data/processed/df_processed_all_encounters.csv`.
 - `notebooks/02_Exploratory_Data_Analysis.ipynb` and `src/exploratory_data_analysis.py` describe the cohort. The script writes tables and figures to `results/tables/eda/` and `results/figures/eda/`.
 - `notebooks/03_Preprocessing.ipynb` defines the patient splits and exports `partition_manifest.csv` and `statistical_inputs.csv` under `data/processed/modeling/`. `src/preprocessing.py` provides the reusable training and transformation functions.
-- `notebooks/04_GEEs_Baselines.ipynb` evaluates the reference models. `src/GEE.R` fits them and `src/utils_evaluations.py` provides the evaluation functions.
+- `notebooks/04_GEEs_Baselines.ipynb` evaluates the reference models. `src/GEE_baseline.R` fits them and `src/utils_evaluations.py` provides the evaluation functions.
 - `notebooks/04b_GEE_Optimization.ipynb` runs the reduced, patient-grouped GEE search on the five internal folds of `train`.
 - `tests/` contains the synthetic unit tests.
 
@@ -73,12 +73,12 @@ research in [Methodological decisions](docs/methodological_decisions.md).
 
 ## Results
 
-The GEE models, coefficient tables, validation predictions, metrics and figures are stored in `data/processed/modeling/gee_baseline/`. Notebook 04 uses the saved fit summary, coefficients and predictions by default. Set `REFIT_GEE = True` only when intentionally fitting the models again.
+The GEE models, coefficient tables, validation predictions, metrics and figures are stored in `data/processed/modeling/gee_baseline/`. Notebook 04 runs `Rscript --vanilla src/GEE_baseline.R MODELING_DIR OUTPUT_DIR` when the fit summary is absent. It reuses the saved baseline predictions when the summary is present.
 
 [Methodological decisions](docs/methodological_decisions.md) is the consolidated methodology reference and explains how to reconstruct derived datasets from the full cohort and patient manifest.
 
 ### Running the GEE search
 
-After notebooks 01 and 03 have produced the cohort and patient manifest, set `RUN_GEE_SEARCH = True` in 04b and run it from top to bottom. R uses the `GEE.R --cv FITTING.csv EVALUATION.csv OUTPUT_DIR` entry point. The notebook runs the three stages automatically and resumes completed configuration and fold results in `data/processed/modeling/gee_optimization_v1/`. The directory also contains per-fit errors and logs, the fold summaries and the complete OOF probabilities. Previous results in `gee_cv/`, `gee_cv_recoded/` and `gee_benchmark/` retain their original specifications.
+After notebooks 01 and 03 have produced the cohort and patient manifest, run 04b from top to bottom. It uses `src/GEE_optimization.R --cv FITTING.csv EVALUATION.csv OUTPUT_DIR` for the search and reuses completed folds with valid predictions in `data/processed/modeling/gee_optimization_v1/`. The `--refit FITTING.csv OUTPUT_DIR` mode fits the selected specification when the final model is absent. When intentionally fitting new models, use a separate output directory. The directory also contains per-fit errors and logs, the fold summaries and the complete OOF probabilities. Previous results in `gee_cv/`, `gee_cv_recoded/` and `gee_benchmark/` retain their original specifications.
 
 The technical benchmark compared prevalence, native and independence starts on two designs from internal fold 1. Native `bstart = NULL` was the fastest equivalent start in that run. Two simultaneous R processes with `OMP_NUM_THREADS=4` per process completed the same pair in about 222 seconds with equivalent probabilities and a peak sampled combined RSS of about 5.9 GiB. Those measurements apply to the benchmark machine and workload. The search uses that process configuration and the native start. The reference models in notebook 04 keep their original entry point and initialization sequence.
