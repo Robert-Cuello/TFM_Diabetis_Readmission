@@ -11,9 +11,9 @@ patients with diabetes, with particular emphasis on early readmission.
 The task is formulated as a multiclass classification problem with three
 outcomes:
 
-- NO: No recorded readmission.
-- <30: Readmission within 30 days.
-- >30: Readmission after 30 days.
+- `NO`: No recorded readmission.
+- `<30`: Early readmission.
+- `>30`: Late readmission.
 
 Statistical and machine learning models are compared in terms of predictive
 performance, probability estimation and their ability to prioritize
