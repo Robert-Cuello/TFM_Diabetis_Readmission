@@ -194,21 +194,33 @@ def plot_roc_curves(y_true, probabilities, class_names):
 def plot_precision_recall_curves(y_true, probabilities, class_names):
     """Return one-vs-rest precision-recall panels for the aligned predictions.
 
-    Pass class_names in class order. The panels display average precision
-    for each model and the observed class proportion as a horizontal baseline.
+    The observed class prevalence provides the no-skill baseline.
+    The constant training-prevalence comparator is not plotted.
     """
     y_binary = (np.asarray(y_true)[:, None] == np.array(LABELS)).astype(int)
     fig, axes = plt.subplots(1, len(LABELS), figsize=(15, 4))
 
     for i, ax in enumerate(axes):
         for model, scores in probabilities.items():
+
+            if model == "Train prevalence":
+                continue
+
             precision, recall, _ = precision_recall_curve(
                 y_binary[:, i], scores[:, i]
             )
             ap = average_precision_score(y_binary[:, i], scores[:, i])
             ax.plot(recall, precision, label=f"{model} (AP={ap:.3f})")
 
-        ax.axhline(y_binary[:, i].mean(), linestyle="--", color="grey")
+        prevalence = y_binary[:, i].mean()
+
+        ax.axhline(
+            prevalence,
+            linestyle="--",
+            color="grey",
+            label=f"Prevalence ({prevalence:.3f})"
+        )
+
         ax.set_title(class_names[i])
         ax.set_xlabel("Recall")
         ax.set_ylabel("Precision")

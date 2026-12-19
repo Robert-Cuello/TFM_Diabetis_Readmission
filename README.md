@@ -1,11 +1,23 @@
 # Hospital Readmission Prediction
 
-Master's Thesis – MSc in Data Science
+Master's Thesis – MSc in Data Science  
+Universitat Oberta de Catalunya (UOC)
 
 ## Overview
 
-This project focuses on predicting and interpreting
-hospital readmission risk among inpatient admissions.
+This project aims to predict hospital readmission risk at discharge among
+patients with diabetes, with particular emphasis on early readmission.
+
+The task is formulated as a multiclass classification problem with three
+outcomes:
+
+- NO: No recorded readmission.
+- <30: Readmission within 30 days.
+- >30: Readmission after 30 days.
+
+Statistical and machine learning models are compared in terms of predictive
+performance, probability estimation and their ability to prioritize
+encounters at higher risk of early readmission.
 
 ## Dataset
 
@@ -13,72 +25,156 @@ Diabetes 130-US Hospitals (1999–2008).
 
 Source: UCI Machine Learning Repository.
 
+Clore, J., Cios, K., DeShazo, J., & Strack, B. (2014). Diabetes 130-US Hospitals for Years 1999-2008 [Dataset]. UCI Machine Learning Repository. https://doi.org/10.24432/C5230J.
+
+After applying the eligibility criteria and data preparation procedures,
+the final cohort comprises 99,343 hospital encounters from 69,990 patients.
+
+## Methodology
+
+- All eligible hospital encounters are retained as individual prediction
+  instances.
+- Training, validation and test partitions are grouped by patient to prevent
+  patient-level data leakage.
+- Model optimization uses five patient-grouped cross-validation folds within
+  the training partition.
+- Preprocessing parameters are estimated exclusively from the corresponding
+  fitting data.
+- Multinomial Generalized Estimating Equations (GEE), CatBoost and Random
+  Forest are evaluated.
+- Alternative predictor sets, sampling strategies and model configurations
+  are explored.
+- Average precision for early readmission is the primary model selection
+  metric, complemented by the Brier score and multiclass log loss.
+- Class-specific decision weights are selected using out-of-fold predictions.
+- Finalist models are compared on the validation partition, and the selected
+  model is evaluated on the independent test partition.
+- SHAP values are used to interpret global and individual model predictions.
+
 ## Project Structure
 
-- `notebooks/01_Data_Preparation.ipynb` and `src/data_preparation.py` prepare the eligible cohort and write `data/processed/df_processed_all_encounters.csv`.
-- `notebooks/02_Exploratory_Data_Analysis.ipynb` and `src/exploratory_data_analysis.py` describe the cohort. The script writes tables and figures to `results/tables/eda/` and `results/figures/eda/`.
-- `notebooks/03_Preprocessing.ipynb` defines the patient splits and exports `partition_manifest.csv` and `statistical_inputs.csv` under `data/processed/modeling/`. `src/preprocessing.py` provides the reusable training and transformation functions.
-- `notebooks/04_GEEs_Baselines.ipynb` evaluates the reference models. `src/GEE_baseline.R` fits them and `src/utils_evaluations.py` provides the evaluation functions.
-- `notebooks/04b_GEE_Optimization.ipynb` runs the reduced, patient-grouped GEE search on the five internal folds of `train`.
-- `tests/` contains the synthetic unit tests.
+| Notebook | Description |
+|---|---|
+| `01_Data_Preparation` | Cohort preparation and eligibility criteria. |
+| `02_Exploratory_Data_Analysis` | Descriptive and exploratory analysis. |
+| `03_Preprocessing` | Patient-grouped partitions, cross-validation folds and preprocessing. |
+| `04_GEEs_Baselines` | Multinomial GEE reference models with independence and time.exch association structures. |
+| `04b_GEE_Optimization` | GEE specification search and decision weight selection. |
+| `05a_CatBoost` | CatBoost optimization and decision weight selection. |
+| `05b_Random_Forest` | Random Forest optimization and decision weight selection. |
+| `06_Model_Comparison` | Comparison of finalist models on the validation partition. |
+| `07_Final_Comparison` | Final evaluation of the selected model on the test partition. |
+| `08_SHAP_Explainability` | Global and individual model explanations using SHAP. |
+
+Additional directories:
+
+- `src/`: reusable data preparation, preprocessing, evaluation and GEE fitting code.
+- `tests/`: unit tests.
+- `data/raw/`: original dataset files.
+- `data/processed/`: processed datasets, trained models, predictions and intermediate results.
+- `results/tables/`: exported tables.
+- `results/figures/`: exported figures.
 
 ## Environment Setup
 
-Create and activate the Conda environment from the repository root.
+From the repository root, create and activate the Conda environment.
 
 ```bash
 conda env create -f environment.yml
 conda activate tfm_readmission
 ```
 
-GEE fitting requires a second installation step after activation. Conda provides
-R and the build tools. Install the R dependencies and the version of `multgee`
-declared in `environment.yml` from CRAN into the environment's R library.
+The environment includes the Python dependencies, R 4.6.2 and
+`multgee` 1.9.0. Use the Python kernel associated with
+`tfm_readmission` for the notebooks. The GEE scripts run with
+`Rscript` from the activated environment.
+
+CatBoost training uses GPU acceleration and requires a compatible NVIDIA
+GPU and driver configuration.
+
+## Execution
+
+1. Place `diabetic_data.csv` in `data/raw/`.
+2. Activate the `tfm_readmission` environment.
+3. Use `notebooks/` as the working directory. Run 01, 02, 03, 04, 04b, 05a,
+   05b, 06, 07, and 08 in that order.
+
+The modeling notebooks reuse existing valid experimental artifacts when
+available and fit the required models when they are absent. Interrupted
+hyperparameter searches can be resumed from saved results.
+
+Generated datasets, trained models and exported results are excluded from
+Git and are produced during notebook execution.
+
+### Standalone scripts
+
+To prepare the cohort and export the exploratory analysis from the repository
+root, run these scripts in order.
 
 ```bash
-Rscript --vanilla -e '
-  version <- Sys.getenv("MULTGEE_VERSION")
-  stopifnot(nzchar(version))
-  filename <- paste0("multgee_", version, ".tar.gz")
-  mirror <- "https://cloud.r-project.org"
-  install.packages(c("gnm", "VGAM", "Rcpp", "RcppArmadillo"), repos = mirror, lib = .Library)
-  cran <- paste0(mirror, "/src/contrib/")
-  tarball <- tempfile(fileext = ".tar.gz")
-  status <- try(download.file(paste0(cran, filename), tarball, quiet = TRUE), silent = TRUE)
-  if (!isTRUE(status == 0)) {
-    download.file(paste0(cran, "Archive/multgee/", filename), tarball)
-  }
-  install.packages(tarball, repos = NULL, type = "source", lib = .Library)
-  stopifnot(as.character(packageVersion("multgee", lib.loc = .Library)) == version)
-'
+python src/data_preparation.py
+python src/exploratory_data_analysis.py
 ```
 
-Place the original dataset files in `data/raw/`. Run notebook 01 or `python -m src.data_preparation` from the repository root to prepare the cohort. Run notebook 02 or `python -m src.exploratory_data_analysis` for the descriptive analysis. Run notebook 03 before notebook 04 when preparing the inputs for the first time. Use `notebooks/` as the working directory for notebook execution.
+The first script writes `data/processed/df_processed_all_encounters.csv`.
+The second reads that dataset and writes tables to `results/tables/eda/`
+and figures to `results/figures/eda/`.
 
-Run the tests from the repository root with `python -m pytest`.
+When a baseline GEE fit is needed, notebook 04 invokes `src/GEE_baseline.R`
+with the modeling directory containing notebook 03's `statistical_inputs.csv`
+and an output directory. Notebook 04b invokes `src/GEE_optimization.R` with
+`--cv` for a fold's fitting and evaluation inputs or `--refit` for the selected
+full-training design. It prepares the input files and supplies the output
+directory.
 
-## Methodology
+### Tests
 
-The analysis retains all eligible encounters. The patient-grouped splits and
-internal cross-validation folds are defined. The multinomial GEE reference models
-use `independence` and `time.exch` working association structures. Predictive
-performance is evaluated per hospital encounter.
+Run the unit tests from the repository root.
 
-The descriptive analysis suggests that readmission rates vary with the number
-of eligible encounters per patient. This motivated consideration of CWGEE for
-possible informative cluster size (ICS). The evidence is descriptive, and formal
-assessment of ICS and implementation of CWGEE remain outside the thesis scope.
-Both are discussed as a methodological limitation and direction for future
-research in [Methodological decisions](docs/methodological_decisions.md).
+```bash
+python -m pytest
+```
 
-## Results
+## Main Results
 
-The GEE models, coefficient tables, validation predictions, metrics and figures are stored in `data/processed/modeling/gee_baseline/`. Notebook 04 runs `Rscript --vanilla src/GEE_baseline.R MODELING_DIR OUTPUT_DIR` when the fit summary is absent. It reuses the saved baseline predictions when the summary is present.
+CatBoost achieved the best probabilistic performance on the validation
+partition and was selected for final evaluation.
 
-[Methodological decisions](docs/methodological_decisions.md) is the consolidated methodology reference and explains how to reconstruct derived datasets from the full cohort and patient manifest.
+| Model | Early-readmission AP | Brier score | Log loss |
+|---|---:|---:|---:|
+| CatBoost | 0.2314 | 0.0959 | 0.8731 |
+| Random Forest | 0.2263 | 0.0967 | 0.8805 |
+| Optimized GEE | 0.2181 | 0.0967 | 0.8888 |
 
-### Running the GEE search
+On the test partition, CatBoost achieved:
 
-After notebooks 01 and 03 have produced the cohort and patient manifest, run 04b from top to bottom. It uses `src/GEE_optimization.R --cv FITTING.csv EVALUATION.csv OUTPUT_DIR` for the search and reuses completed folds with valid predictions in `data/processed/modeling/gee_optimization_v1/`. The `--refit FITTING.csv OUTPUT_DIR` mode fits the selected specification when the final model is absent. When intentionally fitting new models, use a separate output directory. The directory also contains per-fit errors and logs, the fold summaries and the complete OOF probabilities. Previous results in `gee_cv/`, `gee_cv_recoded/` and `gee_benchmark/` retain their original specifications.
+- Early-readmission average precision: 0.2278.
+- Early-readmission ROC AUC: 0.6736.
+- Early-readmission Brier score: 0.0960.
+- Multiclass log loss: 0.8811.
 
-The technical benchmark compared prevalence, native and independence starts on two designs from internal fold 1. Native `bstart = NULL` was the fastest equivalent start in that run. Two simultaneous R processes with `OMP_NUM_THREADS=4` per process completed the same pair in about 222 seconds with equivalent probabilities and a peak sampled combined RSS of about 5.9 GiB. Those measurements apply to the benchmark machine and workload. The search uses that process configuration and the native start. The reference models in notebook 04 keep their original entry point and initialization sequence.
+Prioritizing the 10% of encounters with the highest estimated
+early-readmission probability identified 23.58% of observed early
+readmissions.
+
+SHAP analysis identified previous inpatient admissions and discharge
+destination as the most influential predictors of early readmission
+within the selected model.
+
+## Limitations
+
+The selected model demonstrates moderate discrimination and an ability
+to prioritize early readmissions above random selection.
+
+However, predictive performance is limited, external validation has not
+been conducted, and clinical utility has not been established.
+SHAP explanations describe model predictions rather than causal effects.
+
+## License
+
+Copyright © 2026 Robert Cuello López.
+
+This work is licensed under the [Creative Commons Attribution-NonCommercial
+4.0 International License](https://creativecommons.org/licenses/by-nc/4.0/).
+
+The original dataset is subject to its own CC BY 4.0 license.
