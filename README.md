@@ -84,13 +84,31 @@ conda env create -f environment.yml
 conda activate tfm_readmission
 ```
 
-The environment includes the Python dependencies, R 4.6.2 and
-`multgee` 1.9.0. Use the Python kernel associated with
-`tfm_readmission` for the notebooks. The GEE scripts run with
-`Rscript` from the activated environment.
-
+Use the Python kernel associated with `tfm_readmission` for the notebooks.
 CatBoost training uses GPU acceleration and requires a compatible NVIDIA
 GPU and driver configuration.
+
+### R for GEE fitting
+
+Install R 4.6.2 separately using the [CRAN installation guide](https://cran.r-project.org/doc/manuals/r-release/R-admin.html).
+Ensure that its `Rscript` is on `PATH` after activating Conda. Then install
+`multgee` 1.9.0 from CRAN and verify both versions.
+
+```bash
+Rscript --vanilla -e 'install.packages("multgee", repos = "https://cloud.r-project.org")'
+Rscript --vanilla -e 'stopifnot(getRversion() == "4.6.2", packageVersion("multgee") == "1.9.0")'
+```
+
+If CRAN serves a newer release, use the 1.9.0 source from the
+[CRAN package archive](https://cran.r-project.org/src/contrib/Archive/multgee/).
+Install its dependencies (`gnm`, `VGAM`, `Rcpp`, and `RcppArmadillo`) from CRAN
+before installing the downloaded tarball. Source installation requires the
+platform's R build tools.
+
+```bash
+Rscript --vanilla -e 'install.packages(c("gnm", "VGAM", "Rcpp", "RcppArmadillo"), repos = "https://cloud.r-project.org")'
+Rscript --vanilla -e 'install.packages("multgee_1.9.0.tar.gz", repos = NULL, type = "source")'
+```
 
 ## Execution
 

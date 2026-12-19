@@ -273,8 +273,6 @@ dependencies:
   - zipp=4.1.2
   - zlib-ng=2.3.3
   - zstd=1.5.7
-  - r-base=4.6.2
-  - r-multgee=1.9.0
   - pip:
       - catboost==1.2.10
       - graphviz==0.21
